@@ -18,6 +18,10 @@ A native port of the Nintendo Switch 2 version of Persona 3 Reload, not an emula
 
 **You need your own copy of the game.** There are no game files, keys or shader libraries here, and no help with getting them.
 
+<p align="center">
+  <img src=".github/screenshots/pocket-dmg.jpg" alt="Persona 3 Reload on the AYANEO Pocket DMG with Vietnamese dialogue and the day-by-day guide" width="400">
+</p>
+
 ## New in 1.3.3
 
 - **Upload a save to Steam**: play on in the PC version. The save is converted and put into the PC slot you choose.
