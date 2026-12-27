@@ -212,6 +212,9 @@ public final class Core {
     /** {@code ok path} or {@code error title text next(retry|page|anyway|storage|again) detail}. */
     public static native String updateRun(String dir, String want, Net net);
 
+    /** The path of the offer's file when it is all there, else "". */
+    public static native String updateReady(String dir, String want);
+
     /** {@code ok path} or the error record of {@link #updateRun}. */
     public static native String updateVerify(String dir, String want);
 

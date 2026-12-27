@@ -69,9 +69,39 @@ pub fn verify(dir: &str, offer: &str) -> String {
     result(want(offer).and_then(|w| super::download::verify(&apk, &w).map(|()| apk.clone())))
 }
 
+/// The offer's file when it is all there (not checked here), else "". Its name is the updater's own, never the release's.
+pub fn ready(dir: &str, offer: &str) -> String {
+    let dir = Path::new(dir);
+    match want(offer) {
+        Ok(w) if super::download::have(dir, &w) == w.size && dir.join(APK).is_file() => dir.join(APK).to_string_lossy().into_owned(),
+        _ => String::new(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 1.2.0 to 1.3.3 gave Android's installer the release's file name, which no file has.
+    #[test]
+    fn the_installer_gets_the_file_that_was_downloaded() {
+        let dir = std::env::temp_dir().join(format!("p3r-update-ready-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let d = dir.to_string_lossy().into_owned();
+        // SHA-256 of "abc"
+        let sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let url = "https://github.com/o/r/releases/download/v2.0.0/p3r-android-2.0.0.apk";
+        let offer = wire::record(&["offer", "v2.0.0", "p3r-android-2.0.0.apk", url, "3", sha]);
+        assert_eq!(ready(&d, &offer), "");
+        std::fs::write(dir.join(APK), "abc").unwrap();
+        // a whole file of a release the folder does not name is not this offer's
+        assert_eq!(ready(&d, &offer), "");
+        std::fs::write(dir.join("update.tsv"), format!("tag\tv2.0.0\nname\tp3r-android-2.0.0.apk\nurl\t{url}\nsize\t3\nsha256\t{sha}\n")).unwrap();
+        let path = ready(&d, &offer);
+        assert_eq!(std::fs::read(&path).unwrap(), b"abc");
+        assert_eq!(wire::fields(&verify(&d, &offer)), ["ok".to_string(), path]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn an_offer_goes_out_and_comes_back() {

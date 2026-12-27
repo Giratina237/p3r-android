@@ -22,16 +22,17 @@ A native port of the Nintendo Switch 2 version of Persona 3 Reload, not an emula
   <img src=".github/screenshots/pocket-dmg.jpg" alt="Persona 3 Reload on the AYANEO Pocket DMG with Vietnamese dialogue and the day-by-day guide" width="400">
 </p>
 
-## New in 1.3.3
+## New in 1.3.4
+
+- **App update works again.** In 1.2.0 to 1.3.3 it downloaded an update but could not install it. How to get from those versions to this one is in the [release notes](https://github.com/ducvd89/p3r-android/releases/tag/v1.3.4).
+- **Missing rooms come back**: walls, floors and furniture that were gone after entering an area return by themselves.
+
+**1.3.3**
 
 - **Upload a save to Steam**: play on in the PC version. The save is converted and put into the PC slot you choose.
 - **Save folder**: keep your saves in a folder of your choice too, on the device or an SD card.
 - **Stay signed in to Steam**, if you want. It is off by default.
 - **Anime cutscenes** are always 16:9 and as large as fits.
-
-**1.3.2**
-
-- **Tiếng Việt**: play with [Tổ Mèo Cam](https://tomeocam.vn/game/persona-3-reload/)'s Vietnamese translation, used with their permission. Choose **Tiếng Việt - tomeocam.vn** at the first start or in the game menu under Game language.
 
 Everything else is in the [release notes](https://github.com/ducvd89/p3r-android/releases). The code before the rewrite (up to 1.1.5) is on the [`legacy`](https://github.com/ducvd89/p3r-android/tree/legacy) branch.
 
@@ -110,7 +111,7 @@ You need Rust with the `aarch64-linux-android` target, JDK 21, and the Android S
 
 ```bash
 cargo test --workspace
-tools/app/build.sh 1.3.3 p3r-android.apk
+tools/app/build.sh 1.3.4 p3r-android.apk
 ```
 
 Two parts are not in this repository: the [Bloodframe](https://github.com/ducvd89/bloodframe) pack for Android, and `libSPIRV-Tools-shared.so` from the NDK's SPIRV-Tools sources. [tools/app/README.md](tools/app/README.md) and `tools/app/stage.sh` say where they go.

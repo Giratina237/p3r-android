@@ -171,5 +171,6 @@ core!(Java_dev_p3r_Core_updateRun(env, dir: Object, offer: Object, net: Object) 
     });
     env.new_string(&done)
 });
+core!(Java_dev_p3r_Core_updateReady(env, dir: Object, offer: Object) -> Object { env.new_string(&calls::ready(&text(env, dir), &text(env, offer))) });
 core!(Java_dev_p3r_Core_updateVerify(env, dir: Object, offer: Object) -> Object { env.new_string(&calls::verify(&text(env, dir), &text(env, offer))) });
 core!(Java_dev_p3r_Core_updateListUrl(env, repo: Object, token: Object) -> Object { env.new_string(&releases::list_url(&text(env, repo), &text(env, token))) });

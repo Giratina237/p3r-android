@@ -47,7 +47,7 @@ final class Updates {
         if (offer != null && offer[1].equals("v" + AppInfo.VERSION)) {
             forget();
         } else if (offer != null) {
-            phase = file(offer).isFile() ? "ready" : "found";
+            phase = here(offer) ? "ready" : "found";
         }
     }
 
@@ -66,8 +66,9 @@ final class Updates {
         return r.size() == 1 && r.get(0).length >= 6 ? r.get(0) : null;
     }
 
-    private File file(String[] offer) {
-        return new File(dir(), offer[2]);
+    /** Core names the file: only its paths are opened here. */
+    private boolean here(String[] offer) {
+        return !Core.updateReady(dir().getPath(), Wire.record((Object[]) offer)).isEmpty();
     }
 
     private void forget() {
@@ -131,7 +132,7 @@ final class Updates {
                 } else if (r.get(0)[0].equals("offer")) {
                     prefs().edit().putString(OFFER, Wire.record((Object[]) r.get(0))).commit();
                     upToDate = false;
-                    set(file(r.get(0)).isFile() ? "ready" : "found", "", "", false);
+                    set(here(r.get(0)) ? "ready" : "found", "", "", false);
                 } else {
                     fail(field(r.get(0), 1), field(r.get(0), 2));
                 }
@@ -209,11 +210,12 @@ final class Updates {
         }
         prefs().edit().remove(ENDED).commit();
         new Thread(() -> {
-            if (!outcome(Core.updateVerify(dir().getPath(), Wire.record((Object[]) offer)))) return;
+            String checked = Core.updateVerify(dir().getPath(), Wire.record((Object[]) offer));
+            if (!outcome(checked)) return;
             set("installing", "", "", false);
             if (reopen) prefs().edit().putLong(RESTART_AT, System.currentTimeMillis()).commit();
             try {
-                commit(file(offer));
+                commit(new File(field(Wire.read(checked).get(0), 1)));
             } catch (IOException | RuntimeException e) {
                 Log.w("p3r", "install: " + e);
                 fail("Not installed", "Android could not take the download. Try again.");
