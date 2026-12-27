@@ -77,16 +77,18 @@ pub const PRESETS: [(&str, &[(usize, f32)]); 15] = [
     ("DM_UE_FX_MINIMAL", &[(SSR, 0.0), (DOF, 0.0), (MOTION_BLUR, 0.0), (AO, 0.0), (SSS, 0.0), (EYE, 0.0)]),
     ("DM_UE_DIST_SHORT", &[(VIEW_DISTANCE, 0.8), (LOD_DISTANCE, 1.5)]),
     ("DM_UE_DIST_SHORTEST", &[(VIEW_DISTANCE, 0.5), (LOD_DISTANCE, 3.0)]),
+    // GSR 2 and FSR 3.1 run in the place of the engine's TAA pass that upscales (the graphics layer reads
+    // these two as well). They make an image of one size bigger and start over when it changes, so the
+    // game's dynamic resolution (down to 65 % on a slow GPU) is held at 100 unless a size below is chosen.
+    ("DM_UE_GSR2", &[(TAA_UPSAMPLING, 1.0), (DYNRES_MIN, 100.0), (DYNRES_MAX, 100.0)]),
+    ("DM_UE_FSR3", &[(TAA_UPSAMPLING, 1.0), (DYNRES_MIN, 100.0), (DYNRES_MAX, 100.0)]),
     // the scene's size: Unreal's dynamic resolution, which the game runs always, held at one percentage.
     // (r.ScreenPercentage has no effect in this game.)
     ("DM_UE_RES_HIGH", &[(DYNRES_MIN, 85.0), (DYNRES_MAX, 85.0)]),
     ("DM_UE_RES_MED", &[(DYNRES_MIN, 75.0), (DYNRES_MAX, 75.0)]),
     ("DM_UE_RES_LOW", &[(DYNRES_MIN, 67.0), (DYNRES_MAX, 67.0)]),
     ("DM_UE_RES_LOWEST", &[(DYNRES_MIN, 50.0), (DYNRES_MAX, 50.0)]),
-    // the Upscaler: the engine's temporal upsampling, so its TAA pass upscales. With GSR 2 and
-    // FSR 3.1 the graphics layer runs that pass as those (it reads DM_UE_GSR2 and DM_UE_FSR3 too).
-    ("DM_UE_GSR2", &[(TAA_UPSAMPLING, 1.0)]),
-    ("DM_UE_FSR3", &[(TAA_UPSAMPLING, 1.0)]),
+    // the engine's temporal upsampling, so its TAA pass upscales
     ("DM_UE_TAA_UP", &[(TAA_UPSAMPLING, 1.0)]),
 ];
 
@@ -146,6 +148,20 @@ mod tests {
             assert!(want.iter().any(Option::is_some));
         }
         assert_eq!(wanted(|_| false), ([None; 21], 0));
+    }
+
+    /// Issue 16: at 100 % the game went down to 65 % by itself, which GSR 2 and FSR 3.1 do not follow.
+    #[test]
+    fn the_host_s_upscalers_hold_the_scene_s_size() {
+        for up in ["DM_UE_GSR2", "DM_UE_FSR3"] {
+            let (want, _) = wanted(|n| n == up);
+            assert_eq!((want[DYNRES_MIN], want[DYNRES_MAX], want[TAA_UPSAMPLING]), (Some(100.0), Some(100.0), Some(1.0)));
+            // a chosen size wins
+            let (want, _) = wanted(|n| n == up || n == "DM_UE_RES_LOW");
+            assert_eq!((want[DYNRES_MIN], want[DYNRES_MAX]), (Some(67.0), Some(67.0)));
+        }
+        // the engine's own upscaling follows the size: left to the game
+        assert_eq!(wanted(|n| n == "DM_UE_TAA_UP").0[DYNRES_MIN], None);
     }
 
     #[test]

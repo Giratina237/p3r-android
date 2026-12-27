@@ -176,3 +176,27 @@ fn images_that_do_not_fit_leave_the_game_s_taa() {
     put(&mut f.table, 0x50, 0);
     assert!(!go(&mut f, &results()));
 }
+
+/// Issue 16: a scene of 1560x702 in images of 2400x1080 stayed in the corner of the screen.
+#[test]
+fn a_scene_in_a_part_of_its_image_leaves_the_game_s_taa() {
+    let view = |f: &mut Fake, w: f32, h: f32| {
+        for (i, v) in [w, h, 1.0 / w, 1.0 / h].iter().enumerate() {
+            put(&mut f.c4, 0x820 + 4 * i, v.to_bits());
+        }
+    };
+    for up in [Upscaler::Gsr2, Upscaler::Fsr3] {
+        let mut f = Fake::new(up);
+        f.images = [image(2400, 1080, 1), image(2400, 1080, 1), image(2400, 1080, 2)];
+        view(&mut f, 1560.0, 702.0);
+        assert!(!go(&mut f, &results()));
+        assert!(f.ran.is_empty() && f.log.is_empty(), "nothing done to the output");
+        view(&mut f, 2400.0, 1080.0);
+        assert!(go(&mut f, &results()));
+        // 67 %: the image is the view rounded up
+        f.images = [image(1920, 1080, 1), image(1288, 724, 1), image(1288, 724, 2)];
+        view(&mut f, 1287.0, 724.0);
+        assert!(go(&mut f, &results()));
+        assert_eq!(f.ran.len(), 2);
+    }
+}

@@ -121,6 +121,17 @@ pub fn jitter_px(jc: [f32; 2], iw: i32, ih: i32) -> [f32; 2] {
     [jc[0] * 0.5 * iw as f32, -jc[1] * 0.5 * ih as f32]
 }
 
+/// `ViewSizeAndInvSize` of the view's uniform buffer.
+const VIEW: usize = 130 * 4;
+
+/// The scene's size when it is only the top left part of a `w x h` image: the game's dynamic resolution
+/// draws smaller into images that keep their size. A few pixels less are the image's rounding.
+pub fn part(c4: &[u8], w: u32, h: u32) -> Option<(f32, f32)> {
+    let v: [f32; 4] = std::array::from_fn(|i| float(c4, VIEW + i));
+    let size = v[0] >= 1.0 && v[1] >= 1.0 && (v[0] * v[2] - 1.0).abs() < 1e-3 && (v[1] * v[3] - 1.0).abs() < 1e-3;
+    (size && (v[0] + 16.0 < w as f32 || v[1] + 16.0 < h as f32)).then_some((v[0], v[1]))
+}
+
 /// The addresses of the table and c4 among the walked compute results: the last match of each counts.
 fn buffers(r: &[Res]) -> (Option<u64>, Option<u64>) {
     let (mut table, mut c4) = (None, None);
@@ -191,6 +202,11 @@ pub fn run(api: &mut impl Api, st: &mut State, q: &Ubq, r: &[Res], cb: VkCommand
     let (Some(cl), Some(dl)) = (c.lv, o.lv) else {
         return false;
     };
+    // the upscalers take the whole image: the part would stay in the corner of the screen
+    if let Some((w, h)) = part(&st.c4, c.w, c.h) {
+        vred_once!("TAA GSR2 / FSR 3.1: the scene is {w}x{h} of its {}x{} image (dynamic resolution): the game's TAA runs", c.w, c.h);
+        return false;
+    }
     api.own(&o, cb);
     let (iw, ih) = (c.w as i32, c.h as i32);
     let run = Run { cb, colour: c, depth: z, out: o, iw, ih, jitter: jitter_px(p.jc, iw, ih), jc: p.jc, m: p.m };

@@ -151,7 +151,7 @@ pub const UE_RES: Group = Group {
     id: "ue_res",
     label: "Scene resolution",
     help: "The 3D scene's part of the output resolution. Lower values are faster; menus and text stay sharp.",
-    // the game's dynamic resolution, which stays at 100 % here
+    // the game's own dynamic resolution: 100 %, down to 65 % when the GPU is too slow; held at 100 with GSR 2 and FSR 3.1
     default_label: "100%",
     members: &[
         m("DM_UE_RES_HIGH", "85%", false),
