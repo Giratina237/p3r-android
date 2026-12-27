@@ -19,6 +19,10 @@ pub const ADDRESS_SPACE: u32 = 39;
 /// The guest may not have more memory maps than Horizon allows.
 pub const MEM_MAP_LIMIT: bool = true;
 
+/// main's `r.GPUScene.UploadEveryFrame`: while it is not 0 the game sends every object's data (place, bounds)
+/// to the GPU again; otherwise only what changed, once.
+pub const SCENE_UPLOAD: u64 = 0x84f_66b0;
+
 /// Unreal's console variable for its frame limit.
 pub const UE_FPS_CVAR: &str = "t.MaxFPS";
 /// The game starts docked (1) unless the launcher says handheld.

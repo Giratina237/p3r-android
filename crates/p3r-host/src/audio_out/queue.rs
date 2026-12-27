@@ -1,6 +1,7 @@
 //! One AudioOut's blocks: the pending queue the output side reads and the released queue the game
 //! takes back. Each queue has one writer and one reader, so the sound card's callback takes no lock.
 
+use super::noise::Tap;
 use crate::audio_mix;
 use std::mem::{offset_of, size_of};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -65,6 +66,7 @@ pub struct Queue {
     pos: AtomicU64,
     started: AtomicBool,
     channels: usize,
+    pub tap: Tap,
     /// Times the queue was empty while the output was started and needed data.
     pub underruns: AtomicU64,
     /// Bytes of silence played because of them, counted in the game's channels.
@@ -82,6 +84,7 @@ impl Queue {
             pos: AtomicU64::new(0),
             started: AtomicBool::new(false),
             channels,
+            tap: Tap::default(),
             underruns: AtomicU64::new(0),
             underrun_bytes: AtomicU64::new(0),
         }
@@ -153,6 +156,7 @@ impl Queue {
                 // SAFETY: append's contract: `size` bytes are readable at `ptr`; `k` fits both sides.
                 unsafe { std::ptr::copy_nonoverlapping(b.ptr.add(pos as usize), dst[done..].as_mut_ptr(), k) };
             }
+            self.tap.add(&dst[done..done + k]);
             done += k;
             self.pos.store(pos + k as u64, Relaxed);
             if pos + k as u64 >= b.size {

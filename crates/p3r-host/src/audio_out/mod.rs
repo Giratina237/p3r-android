@@ -2,6 +2,7 @@
 //! it goes to the released queue and the output's event is signalled. All that is heard of this game
 //! comes through here (CRI's own output, six channels).
 
+pub mod noise;
 pub mod queue;
 
 #[cfg(target_os = "android")]

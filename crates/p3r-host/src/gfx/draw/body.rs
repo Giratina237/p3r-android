@@ -9,12 +9,22 @@ use crate::gfx::shader::types::{Shader, NSTAGE};
 /// The keys of `DM_VK_SKIP_FS` at most.
 const SKIP_KEYS: usize = 8;
 
-/// What the draws keep between each other. Valid as zero bytes.
-pub struct State {
+/// The shader keys a switch names. Valid as zero bytes.
+pub struct SkipKeys {
     /// The switches' generation the keys below were read at; 0: never (the generations start at 1).
     seen: u32,
     keys: [u64; SKIP_KEYS],
     nk: usize,
+}
+
+/// What the draws keep between each other. Valid as zero bytes.
+pub struct State {
+    /// `DM_VK_SKIP_FS`: draws left out by their pixel shader.
+    pub skip_fs: SkipKeys,
+    /// `DM_VK_SKIP_CS`: dispatches left out by their shader.
+    pub skip_cs: SkipKeys,
+    /// `DM_VK_LOG_CS`: dispatches logged with the buffers they use.
+    pub log_cs: SkipKeys,
     /// The last draw's shaders and their layout (layouts live as long as the device).
     lsh: [*mut Shader; NSTAGE],
     llay: Layout,
@@ -44,10 +54,10 @@ fn hex_prefix(s: &str) -> Option<(u64, &str)> {
     Some((v, &t[n..]))
 }
 
-impl State {
-    /// `skip_fs` (C 2591-2598): whether `DM_VK_SKIP_FS` names the pixel shader `fs`. `env` is read again
-    /// only when the switches changed.
-    pub fn skip_fs(&mut self, generation: u32, env: impl FnOnce() -> Option<String>, fs: u64) -> bool {
+impl SkipKeys {
+    /// `skip_fs` (C 2591-2598): whether the switch names the shader `key`. `env` is read again only when
+    /// the switches changed.
+    pub fn names(&mut self, generation: u32, env: impl FnOnce() -> Option<String>, key: u64) -> bool {
         if generation != self.seen {
             self.seen = generation;
             self.nk = 0;
@@ -63,9 +73,11 @@ impl State {
                 s = c.as_str();
             }
         }
-        self.keys[..self.nk].contains(&fs)
+        self.keys[..self.nk].contains(&key)
     }
+}
 
+impl State {
     /// C 2713: the layout of the same shaders as the last draw's.
     pub fn layout(&mut self, sh: &[*mut Shader; NSTAGE], make: impl FnOnce() -> Option<Layout>) -> Option<Layout> {
         if self.lok && self.lsh == *sh {
@@ -316,7 +328,7 @@ mod live {
         let fs_key = unsafe { sh[FRAGMENT].as_ref() }.map(|x| x.key);
         // 2706
         if let Some(k) = fs_key {
-            if d.body.skip_fs(unsafe { vka_env_gen.load(Relaxed) }, || crate::env::get("DM_VK_SKIP_FS"), k) {
+            if d.body.skip_fs.names(unsafe { vka_env_gen.load(Relaxed) }, || crate::env::get("DM_VK_SKIP_FS"), k) {
                 COUNTS.skip();
                 return;
             }

@@ -2,9 +2,9 @@
 //! names (the rewriter lists them in main's fixups).
 
 use crate::sys::{self, mem_read};
-use crate::{env, ue_presets};
+use crate::{env, profile, ue_presets};
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicI32, AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 
 unsafe extern "C" {
@@ -43,6 +43,72 @@ fn find(m: &sys::Module, name: &str) -> Option<u64> {
     m.ue_cvar[..n].iter().find(|v| sys::c_chars(&v.name) == name).map(|v| v.off).filter(|&off| off != 0)
 }
 
+/// Whether the whole scene is sent at this present: `every` 0 never, 1 always, else for [`SEND`] presents
+/// in each `every`.
+fn sends(every: i32, present: u32) -> bool {
+    match every {
+        ..=0 => false,
+        1 => true,
+        n => present % (n as u32) < SEND,
+    }
+}
+
+/// The presents one sending lasts: the game's render thread reads the flag once a frame, some frames late.
+const SEND: u32 = 3;
+
+/// What `DM_UE_SCENE_UPLOAD` is when nothing sets it: twice a second at 60 fps. The whole scene each frame
+/// costs nothing that can be measured either (a full mall, 2026-12-27).
+const SEND_EVERY: i32 = 30;
+
+/// `DM_UE_SCENE_UPLOAD`: has the game send its objects' data to the GPU again. By itself it sends each
+/// object once, when it is added or moves; what is lost then stays wrong until the next area: walls and
+/// floors not drawn, or another area's in their place.
+fn scene_upload(present: u32) {
+    static WROTE: AtomicU32 = AtomicU32::new(0);
+    let every = env::int("DM_UE_SCENE_UPLOAD", SEND_EVERY);
+    if every <= 0 && WROTE.load(Relaxed) == 0 {
+        return;
+    }
+    let Some(m) = sys::module("main").filter(|m| m.build_id() == profile::MAIN_BUILD) else { return };
+    let at = m.base_addr() + profile::SCENE_UPLOAD;
+    let word = u32::from(sends(every, present));
+    let Some(current) = read(at).map(u32::from_le_bytes) else { return };
+    if current > 1 || current == word {
+        return;
+    }
+    // SAFETY: an aligned word of main's data that was just read; the graphics layer is told first.
+    unsafe {
+        dm_guest_write_prepare(at as *mut c_void, 4);
+        AtomicU32::from_ptr(at as *mut u32).store(word, Relaxed);
+    }
+    if WROTE.swap(word, Relaxed) == 0 && every != TOLD.swap(every, Relaxed) {
+        crate::log!("main: the scene's objects are sent to the GPU again: DM_UE_SCENE_UPLOAD={every}");
+    }
+}
+
+/// `DM_UE_POKE=<offset in main>:<word>[,...]` in hex, a research switch: the words are held while it names them.
+fn poke() {
+    let Some(v) = env::get("DM_UE_POKE").filter(|v| !v.is_empty()) else { return };
+    let Some(m) = sys::module("main").filter(|m| m.build_id() == profile::MAIN_BUILD) else { return };
+    for one in v.split(',') {
+        let Some((off, word)) = one.split_once(':').and_then(|(a, b)| Some((u64::from_str_radix(a, 16).ok()?, u32::from_str_radix(b, 16).ok()?))) else { continue };
+        // main's data only
+        if off & 3 != 0 || !(0x651_0000..0x900_0000).contains(&off) {
+            continue;
+        }
+        let at = m.base_addr() + off;
+        let Some(current) = read(at).map(u32::from_le_bytes).filter(|&c| c != word) else { continue };
+        // SAFETY: an aligned word of main's data that was just read; the graphics layer is told first.
+        unsafe {
+            dm_guest_write_prepare(at as *mut c_void, 4);
+            AtomicU32::from_ptr(at as *mut u32).store(word, Relaxed);
+        }
+        crate::log!("main+{off:#x}: {current:#x} → {word:#x} (DM_UE_POKE)");
+    }
+}
+
+static TOLD: AtomicI32 = AtomicI32::new(0);
+
 /// Every present; acts every eighth. While an option is on its variables are written each time, because the
 /// game's own scalability settings write them again; when it goes off they get back what they had.
 #[unsafe(no_mangle)]
@@ -50,6 +116,8 @@ pub extern "C" fn dm_ue_cvar_tick() {
     let mut st = STATE.lock().unwrap_or_else(PoisonError::into_inner);
     let st = &mut *st;
     st.presents = st.presents.wrapping_add(1);
+    scene_upload(st.presents);
+    poke();
     if st.presents % 8 != 0 {
         return;
     }
@@ -104,5 +172,17 @@ pub extern "C" fn dm_ue_cvar_tick() {
             }
         }
         st.state[i].applied = want[i].is_some();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_scene_is_sent_never_always_or_now_and_then() {
+        let sent = |every| (0..600).filter(|&p| sends(every, p)).count();
+        assert_eq!([sent(-1), sent(0), sent(1), sent(300)], [0, 0, 600, 6]);
+        assert!(sends(300, 300) && sends(300, 302) && !sends(300, 303));
     }
 }

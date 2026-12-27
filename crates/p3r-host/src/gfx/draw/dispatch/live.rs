@@ -198,6 +198,37 @@ impl Api for Live {
         unsafe { vka::vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, p) };
     }
 
+    fn log(&mut self, d: &mut Draw, n: usize, key: u64, groups: u64) {
+        unsafe extern "C" {
+            static vka_env_gen: std::sync::atomic::AtomicU32;
+        }
+        // SAFETY: a static of gfx/ctl/live.rs.
+        let generation = unsafe { vka_env_gen.load(std::sync::atomic::Ordering::Relaxed) };
+        if d.body.log_cs.names(generation, || crate::env::get("DM_VK_LOG_CS"), key) {
+            log_buffers(d, n, key, groups);
+        }
+    }
+
+    fn left_out(&mut self, d: &mut Draw, key: u64, groups: u64) -> bool {
+        unsafe extern "C" {
+            static vka_env_gen: std::sync::atomic::AtomicU32;
+        }
+        // SAFETY: a static of gfx/ctl/live.rs.
+        let generation = unsafe { vka_env_gen.load(std::sync::atomic::Ordering::Relaxed) };
+        if !d.body.skip_cs.names(generation, || crate::env::get("DM_VK_SKIP_CS"), key) {
+            return false;
+        }
+        static DROPPED: AtomicU64 = AtomicU64::new(0);
+        let n = crate::env::int("DM_VK_SKIP_CS_BIG", 0);
+        if n <= 0 {
+            return true;
+        }
+        let drop = groups >= 40 && DROPPED.fetch_add(1, Relaxed) < n as u64;
+        if drop {
+            crate::vlog!("cs {key:016x} of {groups} groups left out (DM_VK_SKIP_CS_BIG)");
+        }
+        drop
+    }
     fn cmd_dispatch(&mut self, cb: VkCommandBuffer, x: u32, y: u32, z: u32) {
         // SAFETY: cb is being recorded, outside a pass, with the pipeline and sets bound.
         unsafe { vka::vkCmdDispatch(cb, x, y, z) };
@@ -280,4 +311,26 @@ pub fn settle(d: &mut Draw, cb: VkCommandBuffer) {
 pub fn census(d: &mut Draw, frame: u64) {
     d.disp.add_settled(SETTLED_OUTSIDE.swap(0, Relaxed));
     super::census(&mut Live, &mut d.disp, frame);
+}
+
+/// `DM_VK_LOG_CS`: the memory a dispatch uses, at most 4,000 lines a run.
+fn log_buffers(d: &Draw, n: usize, key: u64, groups: u64) {
+    static LINES: AtomicU64 = AtomicU64::new(0);
+    if LINES.fetch_add(1, Relaxed) >= 4000 {
+        return;
+    }
+    let mut s = String::new();
+    for r in &d.walk.r[crate::gfx::draw::dispatch::CS][..n] {
+        if r.addr != 0 {
+            s += &format!(" {}+{:#x}{}", crate::gfx::draw::unplaced::hex(r.addr), r.size, if i32::from(r.desc) == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER { "w" } else { "" });
+            // a table of buffer addresses: what it holds
+            let mut b = [0u8; 0x50];
+            if (0x10..=0x100).contains(&r.size) && crate::sys::mem_read(r.addr, &mut b) {
+                for w in b[..(r.size as usize).min(0x50) & !7].chunks_exact(8) {
+                    s += &format!(",{:x}", u64::from_le_bytes(w.try_into().unwrap_or_default()));
+                }
+            }
+        }
+    }
+    crate::vlog!("cs {key:016x} {groups} groups:{s}");
 }

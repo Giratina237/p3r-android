@@ -14,22 +14,22 @@ fn env(s: &str) -> impl FnOnce() -> Option<String> {
 fn skip_fs_reads_hex_keys_when_the_switches_change() {
     let mut d = state();
     let b = &mut d.body;
-    assert!(b.skip_fs(1, env("1a,0xFF 2b,zz,3c"), 0x1a));
+    assert!(b.skip_fs.names(1, env("1a,0xFF 2b,zz,3c"), 0x1a));
     // the same generation: the environment is not read
-    assert!(b.skip_fs(1, || panic!("read again"), 0xff));
-    assert!(b.skip_fs(1, || panic!("read again"), 0x2b));
+    assert!(b.skip_fs.names(1, || panic!("read again"), 0xff));
+    assert!(b.skip_fs.names(1, || panic!("read again"), 0x2b));
     // the list ends at the first thing that is no number
-    assert!(!b.skip_fs(1, || panic!("read again"), 0x3c));
-    assert!(!b.skip_fs(2, || None, 0x1a));
-    assert!(!b.skip_fs(3, env(""), 0));
+    assert!(!b.skip_fs.names(1, || panic!("read again"), 0x3c));
+    assert!(!b.skip_fs.names(2, || None, 0x1a));
+    assert!(!b.skip_fs.names(3, env(""), 0));
     // eight keys
-    assert!(b.skip_fs(4, env("1,2,3,4,5,6,7,8,9"), 8));
-    assert!(!b.skip_fs(4, env("1"), 9));
+    assert!(b.skip_fs.names(4, env("1,2,3,4,5,6,7,8,9"), 8));
+    assert!(!b.skip_fs.names(4, env("1"), 9));
     // strtoull: leading blanks, a sign, saturation
-    assert!(b.skip_fs(5, env("  -1"), u64::MAX));
-    assert!(b.skip_fs(6, env("11111111111111111"), u64::MAX));
+    assert!(b.skip_fs.names(5, env("  -1"), u64::MAX));
+    assert!(b.skip_fs.names(6, env("11111111111111111"), u64::MAX));
     // "0x" with no digit after it is a 0 and a separator
-    assert!(b.skip_fs(7, env("0x,5"), 0));
+    assert!(b.skip_fs.names(7, env("0x,5"), 0));
 }
 
 #[test]

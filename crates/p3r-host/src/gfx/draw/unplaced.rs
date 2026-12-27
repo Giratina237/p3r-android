@@ -80,6 +80,11 @@ impl Counts {
         self.kind.store(k as usize, Relaxed);
     }
 
+    /// The storage buffers not bound so far, and the last use's address.
+    pub fn storage(&self) -> (u64, u64) {
+        (self.unp[Kind::Storage as usize].load(Relaxed), self.addr.load(Relaxed))
+    }
+
     pub fn skip(&self) {
         bump(&self.skipped);
     }

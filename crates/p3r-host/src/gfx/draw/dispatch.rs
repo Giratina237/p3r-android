@@ -19,6 +19,7 @@ use crate::gfx::pso::layout::Layout;
 use crate::gfx::shader::types::{ProgSh, Shader};
 use crate::gfx::vk::*;
 use crate::{draw_skip, draw_skip_unplaced, vlog, vred_once};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 #[cfg(all(target_os = "android", not(test)))]
 pub mod live;
@@ -79,6 +80,13 @@ pub trait Api: taa::Api {
     fn take_cleared(&mut self) -> u64;
     fn copy(&mut self, cb: VkCommandBuffer, src: VkBuffer, dst: VkBuffer, regions: &[VkBufferCopy]);
     fn bind_pipeline(&mut self, cb: VkCommandBuffer, p: VkPipeline);
+    /// Whether `DM_VK_SKIP_CS` names the shader `key`; with `DM_VK_SKIP_CS_BIG=n` only its next n dispatches
+    /// of 40 groups or more.
+    fn left_out(&mut self, _d: &mut Draw, _key: u64, _groups: u64) -> bool {
+        false
+    }
+    /// Logs the dispatch when `DM_VK_LOG_CS` names the shader `key`.
+    fn log(&mut self, _d: &mut Draw, _n: usize, _key: u64, _groups: u64) {}
     fn cmd_dispatch(&mut self, cb: VkCommandBuffer, x: u32, y: u32, z: u32);
     /// `vkCmdDispatchBase` of `[base x, y, z, count x, y, z]`.
     fn cmd_dispatch_base(&mut self, cb: VkCommandBuffer, part: [u32; 6]);
@@ -307,6 +315,11 @@ pub unsafe fn dispatch<A: Api + Later>(api: &mut A, d: &mut Draw, s: &mut DState
     }
     // SAFETY: a resolved shader lives as long as the process.
     let key = unsafe { (*cs).key };
+    // a test switch: what is lost when this shader's work does not arrive
+    if api.left_out(d, key, groups(dp)) {
+        COUNTS.skip();
+        return;
+    }
     let Some(lay) = api.layout(&sh) else {
         draw_skip!("dispatch skipped: no pipeline layout");
         return;
@@ -383,7 +396,16 @@ pub unsafe fn dispatch<A: Api + Later>(api: &mut A, d: &mut Draw, s: &mut DState
         }
     }
     d.texel.set_dispatch(true);
+    api.log(d, n, key, groups(dp));
+    let refused = COUNTS.storage().0;
     let ok = api.bind(d, s, &sh, &lay, &mut c0);
+    let (now, at) = COUNTS.storage();
+    if now != refused {
+        static SAID: AtomicU32 = AtomicU32::new(0);
+        if SAID.fetch_add(1, Relaxed) < 24 {
+            vlog!("dispatch of {key:016x} ({} groups): {} storage buffers not bound, the last at {}: what it writes there is lost", groups(dp), now - refused, hex(at));
+        }
+    }
     d.texel.set_dispatch(false);
     // the barrier after the texel buffer copies the GPU makes, whether it is recorded or not
     api.gcopy_end(d);

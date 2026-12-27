@@ -5,6 +5,7 @@
 //! queue has one consumer, and two would corrupt it. The callback takes no lock, so stopping a stream
 //! or joining a sink while holding `AOS` cannot deadlock.
 
+use super::noise::Noise;
 use super::queue::{GuestBuffer, Queue};
 use crate::audio_mix::LinearResampler;
 use crate::hle::{NnResult, RES_FAIL, RES_OK};
@@ -131,6 +132,7 @@ struct Output {
     released: Option<Sem>,
     /// Callbacks of the device: the watchdog's evidence that it still plays.
     callbacks: AtomicU64,
+    noise: Noise,
     notes: AtomicU32,
 }
 
@@ -147,6 +149,7 @@ impl Output {
 
     fn pull_device(&self, dst: &mut [i16], pad: bool) -> usize {
         let (n, released) = self.queue.pull_device(dst, pad);
+        self.noise.add(&dst[..n.min(dst.len())], self.queue.device_channels());
         if released {
             self.announce();
         }
@@ -232,6 +235,7 @@ unsafe extern "C" {
     fn AAudioStream_getSampleRate(s: *mut AAudioStream) -> i32;
     fn AAudioStream_getBufferCapacityInFrames(s: *mut AAudioStream) -> i32;
     fn AAudioStream_getFramesPerBurst(s: *mut AAudioStream) -> i32;
+    fn AAudioStream_getXRunCount(s: *mut AAudioStream) -> i32;
     fn AAudioStream_setBufferSizeInFrames(s: *mut AAudioStream, frames: i32) -> i32;
     fn AAudioStream_getPerformanceMode(s: *mut AAudioStream) -> i32;
     fn AAudioStream_getSharingMode(s: *mut AAudioStream) -> i32;
@@ -388,6 +392,16 @@ impl Stream {
         let mut s = Stream { out, host, aa: std::ptr::null_mut(), cb: std::ptr::null_mut(), feed: None, feeder: None };
         s.open();
         s
+    }
+
+    /// The times this stream ran dry on Android's side since it was opened: our callback came too late,
+    /// which the queue's own count does not see.
+    fn late(&self) -> i32 {
+        if self.aa.is_null() {
+            return 0;
+        }
+        // SAFETY: an open stream; the caller holds the registry's lock, under which it is closed.
+        unsafe { AAudioStream_getXRunCount(self.aa) }
     }
 
     fn lost(&self) -> bool {
@@ -674,6 +688,10 @@ struct Slot {
     retry_at: u64,
     /// Statistics last logged: the callbacks, underruns and silent bytes counted then.
     logged: (u64, u64, u64),
+    /// Static seconds last said.
+    noisy: u32,
+    /// The static's samples are written.
+    kept: bool,
 }
 
 impl Slot {
@@ -766,6 +784,8 @@ fn watchdog() {
         let suspended_app = unsafe { dm_guest_suspended() } != 0;
         thread::sleep(Duration::from_millis(if suspended_app { 500 } else { 50 }));
         let mut lines = Vec::new();
+        let mut heard = Vec::new();
+        let mut kept = Vec::new();
         {
             let mut g = lock(&AOS);
             let suspended = g.suspended;
@@ -802,16 +822,37 @@ fn watchdog() {
                         log!("audio #{}: stream restarted", a.out.id);
                     }
                 }
+                if let Some(s) = a.out.noise.news(&mut a.noisy) {
+                    if a.noisy != 0 {
+                        a.out.queue.tap.arm(a.out.queue.channels() * RATE as usize * 4);
+                    }
+                    heard.push((a.out.id, s));
+                }
+                if let Some(pcm) = a.out.queue.tap.take(&mut a.kept) {
+                    kept.push((a.out.id, a.out.queue.channels(), pcm));
+                }
                 if n - a.logged.0 >= 2000 {
                     let (u, b) = (a.out.queue.underruns.load(Relaxed), a.out.queue.underrun_bytes.load(Relaxed));
-                    lines.push((a.out.id, n, n - a.logged.0, u - a.logged.1, (b - a.logged.2) * 1000 / (2 * a.out.queue.channels() as u64 * u64::from(RATE))));
+                    lines.push((a.out.id, n, n - a.logged.0, u - a.logged.1, (b - a.logged.2) * 1000 / (2 * a.out.queue.channels() as u64 * u64::from(RATE)), a.stream.as_ref().map_or(0, Stream::late)));
                     a.logged = (n, u, b);
                 }
             }
         }
         // Logged without the lock: a slow log must not hold up a start or stop.
-        for (id, total, n, underruns, ms) in lines {
-            log!("audio #{id} device callbacks {total}: in these {n}, {underruns} underruns, {ms} ms zero-padded");
+        for (id, s) in heard {
+            log!("audio #{id} {s}");
+        }
+        // Beside the folder of the shader captures, the one folder of the player's the host is given.
+        for (id, channels, pcm) in kept {
+            let dir = crate::env::non_empty("DM_NVN_SHDUMP").and_then(|d| Some(std::path::Path::new(&d).parent()?.to_owned()));
+            let Some(path) = dir.map(|d| d.join(format!("static-{id}-{channels}ch.s16"))) else { continue };
+            match std::fs::write(&path, &pcm) {
+                Ok(()) => log!("audio #{id}: 4 s of the static kept in {}", path.display()),
+                Err(e) => log!("audio #{id}: the static could not be kept: {e}"),
+            }
+        }
+        for (id, total, n, underruns, ms, late) in lines {
+            log!("audio #{id} device callbacks {total}: in these {n}, {underruns} underruns, {ms} ms zero-padded; late for the device {late} times since the stream opened");
         }
     }
 }
@@ -846,7 +887,7 @@ fn open(guest: usize, event: *mut c_void, name: &str, channels: usize, host: boo
         notify,
         released: host.then(Sem::new),
         callbacks: AtomicU64::new(0),
-        notes: AtomicU32::new(0),
+        noise: Noise::default(), notes: AtomicU32::new(0),
     });
     if let Some(n) = &out.notify {
         // The release event: bound to a kernel event on the guest thread, auto-clear.
@@ -885,6 +926,8 @@ fn open(guest: usize, event: *mut c_void, name: &str, channels: usize, host: boo
             retry_ms: 0,
             retry_at: 0,
             logged: (0, 0, 0),
+            noisy: 0,
+            kept: false,
         });
     }
     if real {
