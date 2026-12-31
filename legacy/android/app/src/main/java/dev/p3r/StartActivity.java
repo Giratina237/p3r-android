@@ -322,10 +322,9 @@ public final class StartActivity extends Activity {
     // ---- prepare
 
     private void askNotifications() {
-        boolean ask = android.os.Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                && !settings.file(Settings.LAUNCHER).getBoolean(ASKED, false);
-        if (!ask) {
+        if (android.os.Build.VERSION.SDK_INT < 33
+                || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                || settings.file(Settings.LAUNCHER).getBoolean(ASKED, false)) {
             prepare();
             return;
         }
