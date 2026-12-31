@@ -45,6 +45,7 @@ jobs:
       - name: Install Android SDK / NDK components
         run: |
           SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-36" \
             "build-tools;35.0.0" \
@@ -74,15 +75,11 @@ jobs:
         run: cargo test --workspace
 
       - name: Build native libraries and stage app
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
         run: |
           cargo fetch --locked --target aarch64-linux-android
           tools/app/stage.sh
 
       - name: Check Android lint (NewApi / InlinedApi at minSdk 30)
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
         run: |
           cd legacy/android/app
           ./gradlew lintDebug -PappVersion="$APP_VERSION" -PupdateRepo="${{ github.repository }}"
@@ -104,8 +101,6 @@ jobs:
           PY
 
       - name: Build signed APK
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
         run: |
           cd legacy/android/app
           ./gradlew assembleRelease -PappVersion="$APP_VERSION" -PupdateRepo="${{ github.repository }}"
@@ -113,8 +108,6 @@ jobs:
           ls -lh "$RUNNER_TEMP/p3r-android-${APP_VERSION}.apk"
 
       - name: Verify APK native libraries against Android API 30
-        env:
-          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
         run: |
           python3 - <<'PY'
           import os, pathlib, subprocess, sys, zipfile, tempfile
