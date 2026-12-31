@@ -108,8 +108,15 @@ jobs:
       - name: Build signed APK
         run: |
           cd legacy/android/app
-          ./gradlew assembleRelease -PappVersion="$APP_VERSION" -PupdateRepo="${{ github.repository }}"
-          cp build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/p3r-android-${APP_VERSION}.apk"
+          set -o pipefail
+          if ! ./gradlew assembleRelease -PappVersion="$APP_VERSION" -PupdateRepo="${{ github.repository }}" 2>&1 | tee "$RUNNER_TEMP/assemble-release.log"; then
+            msg=$(tail -n 30 "$RUNNER_TEMP/assemble-release.log" | sed 's/%/%25/g' | tr '\r\n' '  ')
+            echo "::error title=assembleRelease failed::$msg"
+            exit 1
+          fi
+          apk=$(find build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n 1)
+          test -f "$apk" || { echo "::error title=APK missing::No APK in build/outputs/apk/release/"; ls -la build/outputs/apk/release/ || true; exit 1; }
+          cp "$apk" "$RUNNER_TEMP/p3r-android-${APP_VERSION}.apk"
           ls -lh "$RUNNER_TEMP/p3r-android-${APP_VERSION}.apk"
 
       - name: Verify APK native libraries against Android API 30
