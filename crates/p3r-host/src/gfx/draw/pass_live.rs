@@ -105,6 +105,9 @@ impl Api for PassLive<'_> {
     }
 
     fn begin_rendering(&mut self, cb: VkCommandBuffer, ri: &VkRenderingInfo) {
+        crate::gfx::tex::refresh::flush(cb);
+        // its draws may store
+        crate::gfx::tex::refresh::barrier();
         // SAFETY: recording; the attachment structs outlive the call.
         unsafe { vka::vkCmdBeginRendering(cb, ri) };
     }

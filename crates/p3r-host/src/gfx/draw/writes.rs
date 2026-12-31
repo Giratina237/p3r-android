@@ -78,6 +78,8 @@ pub trait Api: ueview::Api {
     /// `ssbo_desc`.
     fn ssbo(&mut self, addr: u64) -> Option<VkDescriptorBufferInfo>;
     fn gw_tbuf(&mut self, addr: u64, n: u64);
+    /// The part of that the game bound: buffer textures over it are copied before their next reader.
+    fn stored(&mut self, addr: u64, n: u64);
     fn gw_opaque(&mut self, addr: u64, n: u64);
     /// The support buffer with the alpha test's reference in word 0.
     fn alpha_support(&mut self, alpha_ref: f32) -> Option<VkDescriptorBufferInfo>;
@@ -205,6 +207,7 @@ pub unsafe fn stage_writes(
                             if storage && r.flags & BF_RW != 0 {
                                 if sb_tb(r.size, true) {
                                     api.gw_tbuf(r.addr, bi.range);
+                                    api.stored(r.addr, r.size.min(bi.range));
                                 } else {
                                     api.gw_opaque(r.addr, bi.range);
                                 }
@@ -543,6 +546,10 @@ pub mod live {
         fn gw_tbuf(&mut self, addr: u64, n: u64) {
             // SAFETY: no pointers.
             unsafe { capi::vka_tex_gw_tbuf(addr, n) };
+        }
+
+        fn stored(&mut self, addr: u64, n: u64) {
+            crate::gfx::tex::refresh::wrote(addr, n, false);
         }
 
         fn gw_opaque(&mut self, addr: u64, n: u64) {

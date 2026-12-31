@@ -12,6 +12,7 @@ use cs_img_ubo::Site;
 /// `DMSH_VK_SET_DRAW`.
 const SET_DRAW: u8 = 0;
 /// `DMSH_VK_KIND_DRVCB`, `DMSH_VK_KIND_UBO_PTR`, `DMSH_VK_KIND_IMG`, `DMSH_VK_KIND_IMG_UBO`.
+const KIND_C1: u8 = 2;
 const KIND_DRVCB: u8 = 3;
 const KIND_UBO_PTR: u8 = 7;
 const KIND_IMG: u8 = 10;
@@ -21,8 +22,9 @@ const BF_NOSLOT: u8 = 8;
 const BF_RW: u8 = 1;
 /// `DMSH_VK_MOD_SHUFFLE_LDS`: the last variant tried.
 const MOD_LAST: u8 = 4;
-/// `VK_DESCRIPTOR_TYPE_STORAGE_IMAGE`.
+/// `VK_DESCRIPTOR_TYPE_STORAGE_IMAGE`, `VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER`.
 const DESC_STORAGE_IMAGE: u8 = 3;
+const DESC_STORAGE_TEXEL_BUFFER: u8 = 5;
 /// The sites a rewrite may give.
 const MAX_SITES: usize = 32;
 
@@ -33,6 +35,8 @@ pub struct CsImg {
     pub uboptr_regs: Vec<i16>,
     pub c0: u32,
     pub noslot: Vec<u32>,
+    /// The binding of the shader's own constants (`u32::MAX`: none) and their bytes.
+    pub c1: (u32, Vec<u8>),
     pub used: u64,
     pub sites: Vec<Site>,
     pub entry: Entry,
@@ -44,13 +48,13 @@ pub struct CsImg {
 /// the new record list, each NOSLOT image record replaced in place by one record per site of that
 /// binding.
 ///
-/// `modules` gives a variant's words: `None` when the library has no such variant, `Err` when its words
+/// `c1`: the entry's own constants. `modules` gives a variant's words: `None` when the library has no such variant, `Err` when its words
 /// cannot be read — which refuses the plan, as the C's `err` does.
-pub fn csimg_plan(e: &Entry, b: &[Bind], modules: impl Fn(u8) -> Option<Result<Vec<u32>, String>>) -> Option<CsImg> {
+pub fn csimg_plan(e: &Entry, b: &[Bind], c1: &[u8], modules: impl Fn(u8) -> Option<Result<Vec<u32>, String>>) -> Option<CsImg> {
     if e.stage != STAGE_CS {
         return None;
     }
-    let mut n = CsImg { uboptr: Vec::new(), uboptr_regs: Vec::new(), c0: u32::MAX, noslot: Vec::new(), used: 0, sites: Vec::new(), entry: *e, binds: Vec::new() };
+    let mut n = CsImg { uboptr: Vec::new(), uboptr_regs: Vec::new(), c0: u32::MAX, noslot: Vec::new(), c1: (u32::MAX, c1.to_vec()), used: 0, sites: Vec::new(), entry: *e, binds: Vec::new() };
     for r in b {
         if r.set == SET_DRAW && r.binding < 64 {
             n.used |= 1u64 << r.binding;
@@ -60,17 +64,19 @@ pub fn csimg_plan(e: &Entry, b: &[Bind], modules: impl Fn(u8) -> Option<Result<V
         }
         if r.kind == KIND_DRVCB && r.reg == 0 {
             n.c0 = u32::from(r.binding);
+        } else if r.kind == KIND_C1 {
+            n.c1.0 = u32::from(r.binding);
         } else if r.kind == KIND_UBO_PTR && r.reg >= 0 && n.uboptr.len() < 16 {
             n.uboptr.push(u32::from(r.binding));
             n.uboptr_regs.push(r.reg);
-        } else if r.kind == KIND_IMG && r.desc == DESC_STORAGE_IMAGE && r.flags & BF_NOSLOT != 0 && r.count == 32 && n.noslot.len() < 16 {
+        } else if r.kind == KIND_IMG && matches!(r.desc, DESC_STORAGE_IMAGE | DESC_STORAGE_TEXEL_BUFFER) && r.flags & BF_NOSLOT != 0 && r.count == 32 && n.noslot.len() < 16 {
             n.noslot.push(u32::from(r.binding));
         }
     }
     if n.noslot.is_empty() || n.uboptr.is_empty() || n.c0 == u32::MAX {
         return None;
     }
-    let bind = cs_img_ubo::Bindings { uboptr: &n.uboptr, uboptr_regs: &n.uboptr_regs, c0: n.c0, noslot: &n.noslot, used: n.used };
+    let bind = cs_img_ubo::Bindings { uboptr: &n.uboptr, uboptr_regs: &n.uboptr_regs, c0: n.c0, c1: (n.c1.0, &n.c1.1), noslot: &n.noslot, used: n.used };
     let mut sites: Vec<Site> = Vec::new();
     for v in 0..=MOD_LAST {
         let Some(w) = modules(v) else { continue };
@@ -226,7 +232,7 @@ fn fill(key: u64, w: &mut Vec<u32>, notes: &mut Vec<Note>) {
 pub fn lib_words(words: &[u32], plan: Option<&CsImg>) -> Vec<u32> {
     let mut w = words.to_vec();
     if let Some(p) = plan {
-        let b = cs_img_ubo::Bindings { uboptr: &p.uboptr, uboptr_regs: &p.uboptr_regs, c0: p.c0, noslot: &p.noslot, used: p.used };
+        let b = cs_img_ubo::Bindings { uboptr: &p.uboptr, uboptr_regs: &p.uboptr_regs, c0: p.c0, c1: (p.c1.0, &p.c1.1), noslot: &p.noslot, used: p.used };
         if let Ok(Some((o, _))) = cs_img_ubo::rewrite(&w, &b, MAX_SITES) {
             w = o;
         }
@@ -327,7 +333,7 @@ mod tests {
             bind(KIND_IMG, DESC_STORAGE_IMAGE, 31, 0, 32, -1),
             bind(1, 0, 32, 0, 0, 1),
         ];
-        let p = csimg_plan(&e, &b, |_| Some(Ok(cs_module()))).unwrap();
+        let p = csimg_plan(&e, &b, &[], |_| Some(Ok(cs_module()))).unwrap();
         assert_eq!(p.sites.len(), 1);
         assert_eq!((p.sites[0].orig_bind, p.sites[0].ubo_reg, p.sites[0].ubo_off), (30, 0, 8));
         // the array's record is replaced in place by the site's, and the others keep their place
@@ -348,18 +354,18 @@ mod tests {
         let e = entry(STAGE_CS, 0, 7);
         let b = [bind(KIND_DRVCB, 0, 5, 0, 0, 0), bind(KIND_UBO_PTR, 0, 6, 0, 0, 0), bind(KIND_IMG, DESC_STORAGE_IMAGE, 30, BF_NOSLOT, 32, -1)];
         // not a compute shader
-        assert!(csimg_plan(&entry(STAGE_FS, 0, 7), &b, |_| Some(Ok(cs_module()))).is_none());
+        assert!(csimg_plan(&entry(STAGE_FS, 0, 7), &b, &[], |_| Some(Ok(cs_module()))).is_none());
         // no unbound image array, no buffer read through an address, no c0
-        assert!(csimg_plan(&e, &b[..1], |_| Some(Ok(cs_module()))).is_none());
-        assert!(csimg_plan(&e, &b[..2], |_| Some(Ok(cs_module()))).is_none());
+        assert!(csimg_plan(&e, &b[..1], &[], |_| Some(Ok(cs_module()))).is_none());
+        assert!(csimg_plan(&e, &b[..2], &[], |_| Some(Ok(cs_module()))).is_none());
         let mut no_c0 = b;
         no_c0[0] = bind(KIND_DRVCB, 0, 5, 0, 0, 1);
-        assert!(csimg_plan(&e, &no_c0, |_| Some(Ok(cs_module()))).is_none());
+        assert!(csimg_plan(&e, &no_c0, &[], |_| Some(Ok(cs_module()))).is_none());
         // a module that gives no site, or one that is refused
-        assert!(csimg_plan(&e, &b, |_| None).is_none());
-        assert!(csimg_plan(&e, &b, |_| Some(Ok(vec![0; 5]))).is_none());
+        assert!(csimg_plan(&e, &b, &[], |_| None).is_none());
+        assert!(csimg_plan(&e, &b, &[], |_| Some(Ok(vec![0; 5]))).is_none());
         // a variant the library has whose words cannot be read refuses the plan
-        assert!(csimg_plan(&e, &b, |_| Some(Err("zstd".into()))).is_none());
+        assert!(csimg_plan(&e, &b, &[], |_| Some(Err("zstd".into()))).is_none());
     }
 
     #[test]
@@ -368,12 +374,12 @@ mod tests {
         let b = [bind(KIND_DRVCB, 0, 5, 0, 0, 0), bind(KIND_UBO_PTR, 0, 6, 0, 0, 0), bind(KIND_IMG, DESC_STORAGE_IMAGE, 30, BF_NOSLOT, 32, -1)];
         let w = cs_module();
         // the variants the shader has not are skipped, not refused
-        let p = csimg_plan(&e, &b, |v| (v == 0).then(|| Ok(w.clone()))).unwrap();
+        let p = csimg_plan(&e, &b, &[], |v| (v == 0).then(|| Ok(w.clone()))).unwrap();
         assert_eq!(p.sites.len(), 1);
         // a variant that gives another site refuses the whole plan
         let mut other = w.clone();
         other[5] = head(op::UNDEF, 2);
-        assert!(csimg_plan(&e, &b, |v| (v == 0 || v == 1).then(|| if v == 0 { Ok(w.clone()) } else { Ok(other.clone()) })).is_none());
+        assert!(csimg_plan(&e, &b, &[], |v| (v == 0 || v == 1).then(|| if v == 0 { Ok(w.clone()) } else { Ok(other.clone()) })).is_none());
     }
 
     #[test]
@@ -381,7 +387,7 @@ mod tests {
         let w = cs_module();
         let e = entry(STAGE_CS, 0, 7);
         let b = [bind(KIND_DRVCB, 0, 5, 0, 0, 0), bind(KIND_UBO_PTR, 0, 6, 0, 0, 0), bind(KIND_IMG, DESC_STORAGE_IMAGE, 30, BF_NOSLOT, 32, -1)];
-        let p = csimg_plan(&e, &b, |_| Some(Ok(w.clone()))).unwrap();
+        let p = csimg_plan(&e, &b, &[], |_| Some(Ok(w.clone()))).unwrap();
         assert_ne!(lib_words(&w, Some(&p)).len(), w.len());
         // no plan: the words as they are
         assert_eq!(lib_words(&w, None), w);

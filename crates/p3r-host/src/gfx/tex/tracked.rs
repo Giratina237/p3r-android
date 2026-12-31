@@ -319,6 +319,7 @@ pub fn rows(c: &mut Cache, im: *mut Img, t: &TexObj, cb: VkCommandBuffer, lo: u6
             c.up.rows_up = c.up.rows_up.wrapping_add(nb);
         }
         c.up.tb_sent = c.up.tb_sent.wrapping_add(c.up.rows_up.wrapping_sub(before));
+        super::refresh::uploaded(c, im);
         return true;
     }
     let Some(s) = sys::scratch((r.pitch * (r.r1 - r.r0) as usize) as u64, 16) else {

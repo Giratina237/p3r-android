@@ -263,6 +263,21 @@ pub fn pack_tsv(p: &Facts2Pack) -> String {
     rows.iter().map(|(k, v)| format!("{k}\t{v}\n")).collect()
 }
 
+/// Removes the libraries built during play that are not of these inputs: the game would take their old shaders.
+/// What the new library lacks of them is built again from the captures while the game runs.
+fn drop_old_live(live: &Path, inputs: &str) {
+    let files = std::fs::read_dir(live).into_iter().flatten().flatten().map(|e| e.path());
+    for lib in files.filter(|p| p.extension().is_some_and(|x| x == "lib")) {
+        if stamp::header(&lib).is_some_and(|[_, _, _, built, _]| built == inputs) {
+            continue;
+        }
+        match std::fs::remove_file(&lib) {
+            Ok(()) => report::line(&format!("{} is of an older version: removed", lib.display())),
+            Err(e) => report::line(&format!("{} is of an older version and was not removed ({e})", lib.display())),
+        }
+    }
+}
+
 pub struct PackOptions<'a> {
     pub packer: &'a str,
     pub made_by: Option<&'a str>,
@@ -295,6 +310,7 @@ pub fn assemble(game: &Game, profile: &Profile, out: &Path, cache: &Path, file: 
     for f in [LIB_FILE, STAMP_FILE] {
         copy(&lib.join(f), &dest.join(f), "copying the shaders into the build")?;
     }
+    drop_old_live(&out.join("shaders/live"), &inputs);
     report::stage("listing the build's files");
     let name = profile.get("name").unwrap_or_default();
     let file = file.file_name().and_then(|f| f.to_str()).ok_or_else(|| Error("the game file has no usable name".into()))?;
@@ -317,6 +333,26 @@ pub fn assemble(game: &Game, profile: &Profile, out: &Path, cache: &Path, file: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_libraries_of_these_inputs_stay() {
+        let dir = std::env::temp_dir().join(format!("p3r-old-live-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut head = vec![0u8; 128];
+        head[..8].copy_from_slice(b"MSVK\x01\0\0\0");
+        for (name, inputs) in [("old.lib", b"0273b6283b6f"), ("new.lib", b"111111111111")] {
+            head[56..68].copy_from_slice(inputs);
+            std::fs::write(dir.join(name), &head).unwrap();
+        }
+        std::fs::write(dir.join("broken.lib"), b"x").unwrap();
+        std::fs::write(dir.join("note.txt"), b"x").unwrap();
+        drop_old_live(&dir, "111111111111");
+        drop_old_live(&dir.join("none"), "111111111111");
+        let mut left: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, ["new.lib", "note.txt"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn pack_rows_in_the_originals_order() {

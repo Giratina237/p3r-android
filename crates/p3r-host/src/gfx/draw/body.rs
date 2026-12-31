@@ -370,6 +370,10 @@ mod live {
             d.rp_end();
             d.make_images(s, &sh, false);
         }
+        // an image just uploaded over a store that is not done is copied from the memory before the pass
+        if d.pass.r.on && crate::gfx::tex::refresh::late() {
+            d.rp_end();
+        }
         // 2748: a game barrier taken inside the pass is needed here
         let rast = s.rast_discard != 0;
         if d.pass.r.on

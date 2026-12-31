@@ -254,8 +254,12 @@ pub mod op {
     pub const F_SUB: u32 = 131;
     pub const F_MUL: u32 = 133;
     pub const F_DIV: u32 = 136;
+    pub const LOGICAL_NOT: u32 = 168;
     pub const SELECT: u32 = 169;
     pub const I_EQUAL: u32 = 170;
+    pub const I_NOT_EQUAL: u32 = 171;
+    /// The last of the comparisons that start at `I_EQUAL`.
+    pub const F_UNORD_GREATER_THAN_EQUAL: u32 = 191;
     pub const SHIFT_RIGHT_LOGICAL: u32 = 194;
     pub const SHIFT_LEFT_LOGICAL: u32 = 196;
     pub const BITWISE_XOR: u32 = 198;
@@ -337,6 +341,7 @@ pub mod sc {
     pub const UNIFORM: u32 = 2;
     pub const OUTPUT: u32 = 3;
     pub const PRIVATE: u32 = 6;
+    pub const FUNCTION: u32 = 7;
     pub const IMAGE: u32 = 11;
     pub const STORAGE_BUFFER: u32 = 12;
     pub const PHYSICAL_STORAGE_BUFFER: u32 = 5349;

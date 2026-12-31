@@ -33,6 +33,8 @@ const C0_DISPATCH_NVN2: u64 = 4;
 /// `vka_nvn2`: this game's SDK is built for the Switch 2.
 const NVN2: u32 = 1;
 const CENSUS: usize = 256;
+/// No shader's key.
+const MIXED: u64 = u64::MAX;
 
 pub type Stages = [*mut Shader; NSTAGE];
 
@@ -69,6 +71,12 @@ pub trait Api: taa::Api {
     fn gcopy_end(&mut self, d: &mut Draw);
     /// `vka_tex_fb_loop_take`, on a device with feedback loops.
     fn fb_loop_take(&mut self);
+    /// The images over what the dispatches before stored.
+    fn refresh(&mut self, cb: VkCommandBuffer);
+    /// Whether the game recorded a barrier since the first of those stores.
+    fn refresh_barrier(&mut self) -> bool;
+    /// The same when an image was uploaded over a store that is not done since.
+    fn refresh_late(&mut self, cb: VkCommandBuffer);
     /// `vka_barrier`.
     fn barrier(&mut self, cb: VkCommandBuffer);
     fn barrier_stages(&mut self, cb: VkCommandBuffer, src: u32, src_access: u32, dst: u32, dst_access: u32);
@@ -147,6 +155,8 @@ pub struct State {
     /// Pending barriers recorded later, and never needed.
     settled: u64,
     saved: u64,
+    /// The shader of the dispatches since the images over their stores were looked at: 0 none, `MIXED` several.
+    since: u64,
     pub taa: taa::State,
     pub stats: stats::State,
 }
@@ -365,6 +375,13 @@ pub unsafe fn dispatch<A: Api + Later>(api: &mut A, d: &mut Draw, s: &mut DState
     }
     let mut c0 = C0At::default();
     api.walk(d, s, &sh);
+    // The images of buffers the dispatches before stored into, for a shader that reads the pool. Those of one
+    // shader in a row without a barrier of the game between them cannot read each other's stores.
+    if d.walk.pool[CS] != 0 && ((d.disp.since != 0 && d.disp.since != key) || api.refresh_barrier()) {
+        api.refresh(cb);
+        d.disp.since = 0;
+    }
+    d.disp.since = if d.disp.since == 0 || d.disp.since == key { key } else { MIXED };
     // sampled images and their BC alias writes before the dispatch's writes
     if api.bc_pending() || api.make_sampled(d, s, &sh, true) {
         api.make_sampled(d, s, &sh, false);
@@ -395,6 +412,7 @@ pub unsafe fn dispatch<A: Api + Later>(api: &mut A, d: &mut Draw, s: &mut DState
             api.img_make(d, r.tid, r.dim);
         }
     }
+    api.refresh_late(cb);
     d.texel.set_dispatch(true);
     api.log(d, n, key, groups(dp));
     let refused = COUNTS.storage().0;

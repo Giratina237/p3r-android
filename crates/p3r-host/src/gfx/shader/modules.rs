@@ -761,7 +761,9 @@ mod dev {
     ///
     /// The entries are compared by address: an entry lives as long as its library, which is leaked.
     pub fn csimg_of(l: &Shlib, e: &Entry) -> Option<&'static CsImg> {
-        if e.stage != STAGE_CS {
+        // read once: a shader's bindings and its later variants go together
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if e.stage != STAGE_CS || !*ON.get_or_init(|| crate::env::int("DM_VK_CS_IMG_UBO", 1) != 0) {
             return None;
         }
         let at = e as *const Entry as usize;
@@ -772,7 +774,7 @@ mod dev {
             }
         }
         // Planned outside the lock: the trial rewrite reads every variant's words.
-        let plan = words::csimg_plan(e, l.binds(e), |v| l.module(e, c_int::from(v)).map(|m| spirv(l, m)));
+        let plan = words::csimg_plan(e, l.binds(e), l.c1(e).unwrap_or(&[]), |v| l.module(e, c_int::from(v)).map(|m| spirv(l, m)));
         // Leaked first, so that the address of its entry is the one the rewrite gives.
         let plan: Option<&'static CsImg> = plan.map(|p| Box::leak(Box::new(p)) as &CsImg);
         let made = plan.map_or(0, |p| std::ptr::from_ref(&p.entry) as usize);
@@ -947,7 +949,7 @@ mod tests {
     /// A plan of one entry, for the map's tests.
     impl CsImg {
         fn test(entry: usize) -> CsImg {
-            CsImg { uboptr: Vec::new(), uboptr_regs: Vec::new(), c0: 0, noslot: Vec::new(), used: 0, sites: Vec::new(), entry: Entry { key: entry as u64, ..test_entry() }, binds: Vec::new() }
+            CsImg { uboptr: Vec::new(), uboptr_regs: Vec::new(), c0: 0, noslot: Vec::new(), c1: (u32::MAX, Vec::new()), used: 0, sites: Vec::new(), entry: Entry { key: entry as u64, ..test_entry() }, binds: Vec::new() }
         }
     }
 

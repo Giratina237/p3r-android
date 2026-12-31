@@ -18,12 +18,20 @@ pub const GAME: &str = "040091C0232EE000";
 pub const LIB_FILE: &str = "dmsh_vk.lib";
 pub const STAMP_FILE: &str = "inputs.tsv";
 
+/// Raised when this app's translator makes other shaders than before, so that every library is made again
+/// (0: the original's). 1: the writes and reads whose handle is loaded on one path only (`bindless/fixed.rs`).
+const REVISION: u32 = 1;
+
 const INPUT_TABLES: [&str; 8] =
     ["shader_facts.tsv", "shader_map.tsv", "shader_map.tsv.conflicts.tsv", "shader_pairs.tsv", "pso_pairs.tsv", "bf_want.tsv", "geo_mesh.tsv", "dual_want.tsv"];
 
 /// The digest of the profile's inputs to the library: its shader tables (a missing one counts as such) and
-/// its `nvn_*` / `shader_*` rows. The APK carries the same number (`Profile.shaderInputs`).
+/// its `nvn_*` / `shader_*` rows, and the translator's revision.
 pub fn inputs(profile: &Profile) -> Result<String> {
+    digest(profile, REVISION)
+}
+
+fn digest(profile: &Profile, revision: u32) -> Result<String> {
     let mut h = sha256::Sha256::new();
     for name in INPUT_TABLES {
         h.update(format!("game/{name}\0").as_bytes());
@@ -38,6 +46,9 @@ pub fn inputs(profile: &Profile) -> Result<String> {
         if key.starts_with("nvn_") || key.starts_with("shader_") {
             h.update(format!("{key}\t{}\n", values.join("\t")).as_bytes());
         }
+    }
+    if revision != 0 {
+        h.update(format!("translator\t{revision}\n").as_bytes());
     }
     Ok(h.finish()[..6].iter().map(|b| format!("{b:02x}")).collect())
 }
@@ -87,6 +98,9 @@ mod tests {
     #[test]
     fn the_profile_of_this_game_has_the_digest_the_original_gave_it() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../legacy/dm/games/040091C0232EE000");
-        assert_eq!(inputs(&Profile::load(&dir).unwrap()).unwrap(), "0273b6283b6f");
+        let profile = Profile::load(&dir).unwrap();
+        assert_eq!(digest(&profile, 0).unwrap(), "0273b6283b6f");
+        // a library the original's translator made is made again
+        assert_ne!(inputs(&profile).unwrap(), "0273b6283b6f");
     }
 }

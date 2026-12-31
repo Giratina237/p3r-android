@@ -2600,6 +2600,19 @@ pub fn img_barrier(cb: VkCommandBuffer, img: VkImage, aspect: u32, from: VkImage
     }
 }
 
+/// `vka_gpu_addr_run`: how many of the `n` bytes at `addr` lie in one segment's buffer, the buffer, the offset.
+pub fn gpu_addr_run(addr: u64, n: u64) -> (u64, VkBuffer, u64) {
+    #[cfg(all(target_os = "android", not(test)))]
+    {
+        let (mut b, mut o) = (VkBuffer::NULL, 0);
+        // SAFETY: both out parameters are locals.
+        let k = unsafe { crate::gfx::mem::capi::vka_gpu_addr_run(addr, n, &mut b, &mut o) };
+        (k, b, o)
+    }
+    #[cfg(not(all(target_os = "android", not(test))))]
+    (n, VkBuffer(0x5e6), addr & 0xffff)
+}
+
 /// `vka_barrier`: a full barrier over everything.
 pub fn full_barrier(cb: VkCommandBuffer) {
     #[cfg(all(target_os = "android", not(test)))]

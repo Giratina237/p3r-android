@@ -28,7 +28,7 @@ use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::*};
 unsafe extern "C" {
     fn vka_tex_id_buffer(id: c_int, addr: *mut u64, elems: *mut u32, format: *mut c_int) -> c_int; // vka_tex.c: 0 = not a buffer texture
     fn vka_tex_id_is_buffer(id: c_int) -> c_int; // vka_tex.c: registered as a buffer texture, no lock
-    fn vka_tex_gw_opaque(dst: u64, n: u64); // vka_tex.c: bytes the host does not know at recording
+    fn vka_tex_gw_tbuf(dst: u64, n: u64); // tex/capi.rs: a store through a storage texel buffer
     fn vka_gpu_addr_run(addr: u64, len: u64, buf: *mut VkBuffer, off: *mut VkDeviceSize) -> u64; // vka_mem.c: how much of a guest range is in one segment's buffer
     fn vka_mem_describe(addr: u64, out: *mut c_char, n: usize); // vka_mem.c: a line naming what is at an address
     static vka_seg_gen: AtomicU32; // vka_mem.c: bumped when a segment's buffer is destroyed
@@ -224,7 +224,8 @@ pub unsafe extern "C" fn vka_tbuf_view(id: c_int, writes: c_int) -> VkBufferView
         // The shader may store into the memory, so images over it are uploaded again. Before the lock: it
         // can come back into this file through vka_tbuf_wrote.
         // SAFETY: a plain call into vka_tex.c; this file's lock is not held.
-        unsafe { vka_tex_gw_opaque(t.addr, range) };
+        unsafe { vka_tex_gw_tbuf(t.addr, range) };
+        crate::gfx::tex::refresh::wrote(t.addr, range, false);
     }
     let now = crate::gfx::replay::submission::shared().frame();
     let mut st = lock();

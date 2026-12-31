@@ -117,6 +117,10 @@ pub struct Cache {
     pub cpuw: HashSet<u64>,
     /// `g_tfcpuw`: the same, through the follow rule's flush mark.
     pub tfcpuw: HashSet<u64>,
+    /// The walk that forgets the serials of textures that went without a Finalize.
+    pub forget: super::forget::Forget,
+    /// The memory shaders stored into through storage texel buffers, for the images over it.
+    pub refresh: super::refresh::State,
     /// `g_live`, `g_lvx`.
     pub live: LiveList<Img>,
     /// Raised when an image joins or leaves the live list.
@@ -224,6 +228,8 @@ impl Cache {
             smap: SerialMap::default(),
             cpuw: HashSet::new(),
             tfcpuw: HashSet::new(),
+            forget: Default::default(),
+            refresh: Default::default(),
             live: LiveList::default(),
             live_gen: 0,
             tfgw: GpuWrites::default(),
@@ -292,6 +298,7 @@ impl Cache {
     pub fn live_add(&mut self, im: *mut Img) {
         if self.live.add(im) {
             self.live_gen += 1;
+            self.refresh.added(im);
             self.note();
         }
     }
@@ -822,11 +829,27 @@ impl Cache {
     /// `mtl_tex_init`: which texture object a serial was initialized in, and, when `fam` is Some, the
     /// texture's description of the family's shape. The shape was asked by the caller BEFORE the lock
     /// (`ifam_shape` reads the pool), so `fam` is passed in.
-    pub fn init(&mut self, serial: u64, obj: usize, fam: Option<Desc>) {
-        self.own.own(serial, obj);
+    pub fn init(&mut self, serial: u64, obj: usize, fam: Option<Desc>, buffer: bool) {
+        self.own.own(serial, obj, buffer);
         match fam {
             Some(d) => self.families.add(d),
             None => self.families.del(serial),
+        }
+    }
+
+    /// A buffer texture that is over without a Finalize: everything kept by its serial goes. An image other
+    /// textures of the same storage share loses this one's reference.
+    pub fn over(&mut self, serial: u64) {
+        self.own.0.remove(&serial);
+        self.families.del(serial);
+        self.cpuw.remove(&serial);
+        self.tfcpuw.remove(&serial);
+        if let Some(im) = self.map_get(serial) {
+            self.map_del(serial);
+            // SAFETY: a mapped image is live.
+            if !im.is_null() && !self.linger_keep(im, unsafe { (*im).mem } as usize, unsafe { (*im).mode }) {
+                self.unref(im);
+            }
         }
     }
 
@@ -1136,7 +1159,7 @@ mod tests {
             (*im).mem = 0x1000 as *const u8;
         }
         c.map_put(7, im);
-        c.init(7, 100, None);
+        c.init(7, 100, None, false);
         // a copy at 200: the owner at 100 still holds it
         assert!(!c.release(7, 200, 0x1000, |obj, _| obj == 100));
         assert_eq!(c.map_get(7), Some(im));

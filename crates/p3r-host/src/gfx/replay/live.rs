@@ -458,10 +458,13 @@ impl Sys for Host {
     fn tex_gw_part(&mut self) {
         // SAFETY: the writes recorded so far are on the queue from here.
         unsafe { vka_tex_gw_part() };
+        crate::gfx::tex::refresh::barrier();
     }
     fn tex_gw_commit(&mut self, fence: u64) {
         // SAFETY: the fence is one this run reserved.
         unsafe { vka_tex_gw_commit(fence) };
+        // another submission: its first reader looks for stores of this one
+        crate::gfx::tex::refresh::barrier();
     }
     fn disp_settle(&mut self, cb: VkCommandBuffer) {
         // SAFETY: the replay's thread.
@@ -491,6 +494,7 @@ impl Sys for Host {
         unsafe { drawing::draw() }.pass.set_rt(rt);
     }
     fn rp_game_barrier(&mut self, _bits: u32) -> bool {
+        crate::gfx::tex::refresh::barrier();
         // SAFETY: the replay's thread.
         unsafe { drawing::draw() }.pass.game_barrier()
     }
@@ -845,7 +849,12 @@ impl B2T for Host {
     }
     fn tex_get_src(&mut self, t: *const Tex, cb: VkCommandBuffer) -> *mut Img {
         // SAFETY: the texture is the record's and the command buffer is being recorded.
-        unsafe { vka_tex_get_src(t.cast(), cb) }
+        let im = unsafe { vka_tex_get_src(t.cast(), cb) };
+        // SAFETY: a live image, or null.
+        if !im.is_null() && unsafe { (*im).d.target } == crate::gfx::tex_layout::TARGET_BUFFER {
+            crate::gfx::tex::refresh::flush(cb);
+        }
+        im
     }
     fn tex_own(&mut self, im: *mut Img, cb: VkCommandBuffer) {
         Clears::tex_own(self, im, cb);

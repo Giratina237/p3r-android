@@ -759,7 +759,7 @@ pub unsafe extern "C" fn mtl_tex_init(t: *const TexObj) {
     };
     let fam = make::ifam_shape(&s).then(|| make::desc(&s));
     let mut c = cache::lock();
-    c.init(t.serial, (t as *const TexObj).cast::<c_void>() as usize, fam);
+    c.init(t.serial, (t as *const TexObj).cast::<c_void>() as usize, fam, t.d.target == crate::gfx::tex_layout::TARGET_BUFFER);
 }
 
 /// A texture object goes.

@@ -72,6 +72,7 @@ impl Api for super::live::Live {
     fn gw_tbuf(&mut self, addr: u64, n: u64) {
         // SAFETY: no pointers.
         unsafe { capi::vka_tex_gw_tbuf(addr, n) };
+        crate::gfx::tex::refresh::wrote(addr, n, true);
     }
 
     fn mem_gen(&mut self) -> u64 {

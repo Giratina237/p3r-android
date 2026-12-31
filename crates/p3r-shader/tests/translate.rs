@@ -1,5 +1,5 @@
 //! The whole translator against the C#'s two files: the corpus under `P3R_ORACLE`, and every shader of the game under
-//! `<oracle>/all` when `P3R_ALL` is set too. `P3R_THREADS` (at most 6). Skipped without `P3R_ORACLE`.
+//! `<oracle>/all` when `P3R_ALL` is set too. The shaders this translator corrects are checked for what the C# lost. `P3R_THREADS` (at most 6). Skipped without `P3R_ORACLE`.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -39,6 +39,38 @@ fn job_of(path: &Path) -> Job {
     Job::parse_file(&text).unwrap().remove(0)
 }
 
+const AGAIN: &str = "Bindless handle loaded again from its one fixed place.";
+const LOST: &str = "Failed to find handle source";
+
+fn image_accesses(spirv: &[u8]) -> usize {
+    let word = |i: usize| u32::from_le_bytes(spirv[i * 4..i * 4 + 4].try_into().unwrap());
+    let (mut at, mut found) = (5, 0);
+    while at < spirv.len() / 4 {
+        // OpImageRead and OpImageWrite
+        found += usize::from(matches!(word(at) & 0xffff, 98 | 99));
+        at += (word(at) >> 16).max(1) as usize;
+    }
+    found
+}
+
+/// A shader the C# loses accesses of (`bindless/fixed.rs`): each handle loaded again is one access more than the C#'s and one loss less.
+fn corrected(shader: &Shader, spirv: &[u8], res: &str) -> Result<(), String> {
+    let theirs = std::fs::read_to_string(&shader.res).unwrap();
+    let again = res.matches(AGAIN).count();
+    let lost = (theirs.matches(LOST).count(), res.matches(LOST).count());
+    let images = (
+        image_accesses(&std::fs::read(&shader.spirv).unwrap()),
+        image_accesses(spirv),
+    );
+    if lost.0 == lost.1 + again && images.1 == images.0 + again {
+        Ok(())
+    } else {
+        Err(format!(
+            "{again} handles loaded again, lost {lost:?}, image accesses {images:?}"
+        ))
+    }
+}
+
 /// Returns the time the translation took and what differs.
 fn check(shader: &Shader) -> (Duration, Result<(), String>) {
     let job = job_of(&shader.job);
@@ -48,9 +80,15 @@ fn check(shader: &Shader) -> (Duration, Result<(), String>) {
     let result = translate(&job, &code);
     let time = start.elapsed();
     let result = match result {
-        Err(e) if shader.fails && e.0.contains("is not implemented") && e.0.contains("f9b") => Ok(()),
+        Err(e) if shader.fails && e.0.contains("is not implemented") && e.0.contains("f9b") => {
+            Ok(())
+        }
         Err(e) => Err(format!("error: {}", e.0)),
         Ok(_) if shader.fails => Err("translated, but the C# fails".into()),
+        Ok((spirv, res)) if String::from_utf8_lossy(&res).contains(AGAIN) => {
+            println!("  {}: corrected", shader.key);
+            corrected(shader, &spirv, &String::from_utf8_lossy(&res))
+        }
         Ok((spirv, res)) => {
             let spirv_equal = spirv == std::fs::read(&shader.spirv).unwrap();
             let res_equal = res == std::fs::read(&shader.res).unwrap();
@@ -155,7 +193,11 @@ fn all_shaders() {
         .unwrap()
         .filter_map(|e| {
             let job = e.unwrap().path();
-            let key = job.file_name()?.to_str()?.strip_suffix(".json")?.to_string();
+            let key = job
+                .file_name()?
+                .to_str()?
+                .strip_suffix(".json")?
+                .to_string();
             Some(Shader {
                 code_dir: all.join("code"),
                 spirv: all.join("out").join(format!("{key}.spv")),

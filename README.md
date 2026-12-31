@@ -22,14 +22,14 @@ A native port of the Nintendo Switch 2 version of Persona 3 Reload, not an emula
   <img src=".github/screenshots/pocket-dmg.jpg" alt="Persona 3 Reload on the AYANEO Pocket DMG with Vietnamese dialogue and the day-by-day guide" width="400">
 </p>
 
-## New in 1.3.5
+## New in 1.4.0
+
+- **Giant and flashing particles are fixed**, seen mostly in Tartarus. The shaders are built again once after this update.
+- **Memory no longer keeps growing** while you play.
+
+**1.3.5**
 
 - **The 3D scene fills the screen again** with GSR 2 or FSR 3.1 at 100% Scene resolution. On slower devices it could end up small in the top left corner.
-
-**1.3.4**
-
-- **App update works again.** In 1.2.0 to 1.3.3 it downloaded an update but could not install it. How to get from those versions to this one is in the [release notes](https://github.com/ducvd89/p3r-android/releases/tag/v1.3.4).
-- **Missing rooms come back**: walls, floors and furniture that were gone after entering an area return by themselves.
 
 Everything else is in the [release notes](https://github.com/ducvd89/p3r-android/releases). The code before the rewrite (up to 1.1.5) is on the [`legacy`](https://github.com/ducvd89/p3r-android/tree/legacy) branch.
 
@@ -92,6 +92,7 @@ Game menu › App & save data › **Save folder**. The app can reach only the fo
 
 ## Known issues
 
+- The floor at the entrance of Tartarus can flash. Go to another area and come back.
 - Rarely, the floor near the camera shows a checkerboard of brighter squares after an area loads. Leave the area and come back.
 - In Vietnamese, movies and a few settings texts stay in English.
 - A new area can stutter on the first visit while its shaders are built.
@@ -108,7 +109,7 @@ You need Rust with the `aarch64-linux-android` target, JDK 21, and the Android S
 
 ```bash
 cargo test --workspace
-tools/app/build.sh 1.3.5 p3r-android.apk
+tools/app/build.sh 1.4.0 p3r-android.apk
 ```
 
 Two parts are not in this repository: the [Bloodframe](https://github.com/ducvd89/bloodframe) pack for Android, and `libSPIRV-Tools-shared.so` from the NDK's SPIRV-Tools sources. [tools/app/README.md](tools/app/README.md) and `tools/app/stage.sh` say where they go.

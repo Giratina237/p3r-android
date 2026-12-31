@@ -80,6 +80,7 @@ impl Api for Fake {
     fn gw_tbuf(&mut self, addr: u64, n: u64) {
         self.say(format!("gwtbuf {addr:#x} {n:#x}"));
     }
+    fn stored(&mut self, _addr: u64, _n: u64) {}
     fn gw_opaque(&mut self, addr: u64, n: u64) {
         self.say(format!("gwopaque {addr:#x} {n:#x}"));
     }

@@ -3,6 +3,7 @@
 //! The C#'s Metal refusal of an unresolved image atomic is left out (no job of this game is for Metal), and its
 //! `DMSH_BINDLESS_TRACE` diagnostic.
 
+mod fixed;
 mod local;
 mod table;
 pub mod utils;
@@ -63,6 +64,9 @@ pub fn run_pass<'a>(
             continue;
         }
         let converted = table == TableHandle::Set && pass.try_convert_bindless(node)?;
+        if !converted && table == TableHandle::None {
+            pass.try_fixed_handle(node)?;
+        }
         if !converted && !pass.generate_bindless_access(node)? {
             pass.remove_access(node)?;
         }

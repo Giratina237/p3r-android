@@ -418,6 +418,7 @@ impl<'a> Log<'a> {
         (c, cap)
     }
 
+    /// False: some of it is not known, and out has the writes that are.
     /// `vka_tex_gw_overlay` after its lock-free tests: apply the pending writes over out (or validate
     /// readability when out is None). With out None no memory is read.
     pub fn overlay(&self, addr: u64, n: u64, done: u64, mut out: Option<&mut [u8]>, read: &mut dyn FnMut(u64, &mut [u8])) -> bool {
@@ -433,8 +434,9 @@ impl<'a> Log<'a> {
                 continue;
             }
             if w.kind == Kind::Opaque {
+                // not known, unless a later write replaces all of it; the others are applied all the same
                 ok = false;
-                break;
+                continue;
             }
             let lo = w.lo.max(a);
             let hi = w.hi.min(b);
@@ -448,7 +450,7 @@ impl<'a> Log<'a> {
                 }
                 if bad || self.src_overwritten(i, w.src.wrapping_add(lo - w.lo), hi - lo, done) {
                     ok = false;
-                    break;
+                    continue;
                 }
                 if let Some(c) = out.as_deref_mut() {
                     let so = w.src.wrapping_add(lo - w.lo);
@@ -472,6 +474,8 @@ impl<'a> Log<'a> {
                     _ => {}
                 }
             }
+            // not by a copy: its source may have been written in between
+            ok |= w.kind != Kind::Copy && lo == a && hi == b;
         }
         ok
     }
@@ -710,6 +714,13 @@ mod tests {
         // an opaque write makes it unreadable
         l.add(Kind::Opaque, 0x1000, 0x10, 0, 0, None);
         assert!(!l.overlay(0x1000, 16, 0, None, &mut read));
+        // the known writes are applied all the same, and one after it over the whole range makes it known
+        l.add(Kind::Fill, 0x1000, 8, 0, 0x05050505, None);
+        assert!(!l.overlay(0x1000, 16, 0, Some(&mut out), &mut read));
+        assert_eq!((out[7], out[8]), (5, 4));
+        l.add(Kind::Fill, 0x1000, 0x10, 0, 0x06060606, None);
+        assert!(l.overlay(0x1004, 8, 0, Some(&mut out[..8]), &mut read));
+        assert_eq!(out[..8], [6; 8]);
         // since: a write after seq over the range
         let seq = q.seq();
         assert!(l.since(0x1000, 16, seq - 1));

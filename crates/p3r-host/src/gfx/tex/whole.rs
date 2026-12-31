@@ -70,6 +70,7 @@ pub fn upload_whole(c: &mut Cache, im: *mut Img, t: &TexObj, cb: VkCommandBuffer
     if d.target == TARGET_BUFFER {
         let mut nb = 0u64;
         tracked::tbuf_rows_copy(im, t, cb, 0, unsafe { (*im).h }, &mut nb);
+        super::refresh::uploaded(c, im);
         return nb;
     }
     if unsafe { (*im).vpool }.is_null() {

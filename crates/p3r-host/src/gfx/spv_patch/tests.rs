@@ -161,3 +161,156 @@ fn arithmetic_feeding_the_depth_is_not_contracted() {
 fn a_refusal_names_its_reason() {
     assert_eq!(vin_retype::vin_retype(&[0u32; 5], 1, 0).unwrap_err(), "not SPIR-V");
 }
+
+/// `if (p) r = handle; if (q) store(r)` on a register `r` that held another value before. `straight`: the
+/// second condition is the first one, written `select(p, 0, 1) == 0`; else it is another input.
+fn guarded(straight: bool) -> Vec<u32> {
+    // 1 int, 2 bool, 3 the block pointer, 4 c0, 5 the handle's buffer, 6 int pointer, 7 function pointer,
+    // 8 the array, 9 image pointer, 10 image, 11 block type, 12 input pointer, 13 and 14 inputs
+    // constants: 20 = 0, 22 = 2, 23 = 48, 24 = 1, 25 = the word of c0 that holds register 2
+    // 30 main, 31.. blocks, 40.. values
+    let (cond, eq) = if straight { (43, op::I_EQUAL) } else { (44, op::I_NOT_EQUAL) };
+    module(70, &[
+        (op::DECORATE, &[11, dec::BLOCK]),
+        (op::DECORATE, &[4, dec::DESCRIPTOR_SET, 0]),
+        (op::DECORATE, &[4, dec::BINDING, 1]),
+        (op::DECORATE, &[5, dec::DESCRIPTOR_SET, 0]),
+        (op::DECORATE, &[5, dec::BINDING, 2]),
+        (op::DECORATE, &[8, dec::DESCRIPTOR_SET, 0]),
+        (op::DECORATE, &[8, dec::BINDING, 3]),
+        (op::TYPE_INT, &[1, 32, 0]),
+        (op::TYPE_POINTER, &[3, sc::UNIFORM, 11]),
+        (op::TYPE_POINTER, &[6, sc::UNIFORM, 1]),
+        (op::TYPE_POINTER, &[12, sc::INPUT, 1]),
+        (op::CONSTANT, &[1, 20, 0]),
+        (op::CONSTANT, &[1, 22, 2]),
+        (op::CONSTANT, &[1, 23, 48]),
+        (op::CONSTANT, &[1, 24, 1]),
+        (op::CONSTANT, &[1, 25, 33 + 2]),
+        (op::VARIABLE, &[3, 4, sc::UNIFORM]),
+        (op::VARIABLE, &[3, 5, sc::UNIFORM]),
+        (op::VARIABLE, &[12, 13, sc::INPUT]),
+        (op::VARIABLE, &[12, 14, sc::INPUT]),
+        (op::VARIABLE, &[9, 8, sc::UNIFORM_CONSTANT]),
+        (op::FUNCTION, &[2, 30, 0, 2]),
+        (op::LABEL, &[31]),
+        (op::VARIABLE, &[7, 40, sc::FUNCTION]),
+        (op::LOAD, &[1, 41, 13]),
+        (op::STORE, &[40, 41]),
+        (op::I_EQUAL, &[2, 42, 41, 22]),
+        (op::SELECT, &[1, 43, 42, 20, 24]),
+        (op::LOAD, &[1, 44, 14]),
+        (op::SELECTION_MERGE, &[33, 0]),
+        (op::BRANCH_CONDITIONAL, &[42, 32, 33]),
+        (op::LABEL, &[32]),
+        (op::ACCESS_CHAIN, &[6, 45, 4, 20, 25, 20]),
+        (op::LOAD, &[1, 46, 45]),
+        (op::I_ADD, &[1, 47, 46, 23]),
+        (op::SHIFT_RIGHT_LOGICAL, &[1, 48, 47, 22]),
+        (op::ACCESS_CHAIN, &[6, 49, 5, 20, 48]),
+        (op::LOAD, &[1, 50, 49]),
+        (op::STORE, &[40, 50]),
+        (op::BRANCH, &[33]),
+        (op::LABEL, &[33]),
+        (op::LOAD, &[1, 51, 40]),
+        (eq, &[2, 52, cond, 20]),
+        (op::SELECTION_MERGE, &[35, 0]),
+        (op::BRANCH_CONDITIONAL, &[52, 34, 35]),
+        (op::LABEL, &[34]),
+        (op::ACCESS_CHAIN, &[9, 53, 8, 51]),
+        (op::LOAD, &[10, 54, 53]),
+        (op::IMAGE_WRITE, &[54, 41, 41]),
+        (op::BRANCH, &[35]),
+        (op::LABEL, &[35]),
+        (op::RETURN, &[]),
+        (op::FUNCTION_END, &[]),
+    ])
+}
+
+#[test]
+fn a_handle_kept_in_a_register_is_traced_by_the_branches_that_lead_to_the_store() {
+    let b = cs_img_ubo::Bindings { uboptr: &[2], uboptr_regs: &[2], c0: 1, c1: (u32::MAX, &[]), noslot: &[3], used: 0b1110 };
+    let (w, sites) = cs_img_ubo::rewrite(&guarded(true), &b, 32).unwrap().unwrap();
+    assert_eq!(sites, [cs_img_ubo::Site { binding: 3, orig_bind: 3, ubo_reg: 2, ubo_off: 48, writes: 1 }]);
+    // the store goes to the new variable
+    assert!(w.windows(4).any(|w| w == [head(op::LOAD, 4), 10, 54, 70]));
+    // under a condition that says nothing of the first one the register may hold the other value
+    assert_eq!(cs_img_ubo::rewrite(&guarded(false), &b, 32), Ok(None));
+}
+
+#[test]
+fn a_handle_s_place_in_the_shader_s_own_constants_is_read() {
+    // `guarded`, with the 48 of its handle's offset loaded from component 2 of the constants' second vector
+    let mut w = guarded(true);
+    let at = w.windows(3).position(|w| w == [head(op::VARIABLE, 4), 3, 5]).unwrap();
+    w.splice(at..at, [head(op::VARIABLE, 4), 3, 61, sc::UNIFORM]);
+    let at = w.windows(3).position(|w| w == [head(op::DECORATE, 4), 5, dec::BINDING]).unwrap();
+    w.splice(at..at, [head(op::DECORATE, 4), 61, dec::DESCRIPTOR_SET, 0, head(op::DECORATE, 4), 61, dec::BINDING, 4]);
+    let at = w.windows(3).position(|w| w == [head(op::DECORATE, 3), 11, dec::BLOCK]).unwrap();
+    w.splice(at..at, [head(op::DECORATE, 4), 64, dec::ARRAY_STRIDE, 16, head(op::MEMBER_DECORATE, 5), 11, 0, dec::OFFSET, 0]);
+    let at = w.windows(4).position(|w| w == [head(op::TYPE_POINTER, 4), 3, sc::UNIFORM, 11]).unwrap();
+    w.splice(at..at, [head(op::TYPE_ARRAY, 4), 64, 1, 24, head(op::TYPE_STRUCT, 3), 11, 64]);
+    let at = w.windows(5).position(|w| w == [head(op::I_ADD, 5), 1, 47, 46, 23]).unwrap();
+    w[at + 4] = 63;
+    w.splice(at..at, [head(op::ACCESS_CHAIN, 7), 6, 62, 61, 20, 24, 22, head(op::LOAD, 4), 1, 63, 62]);
+    let mut c1 = [0u8; 32];
+    c1[24] = 80;
+    let b = |c1| cs_img_ubo::Bindings { uboptr: &[2], uboptr_regs: &[2], c0: 1, c1, noslot: &[3], used: 0b11110 };
+    let (_, sites) = cs_img_ubo::rewrite(&w, &b((4, &c1[..])), 32).unwrap().unwrap();
+    assert_eq!((sites[0].ubo_reg, sites[0].ubo_off), (2, 80));
+    // another layout of the block is not read
+    let mut o = w.clone();
+    let at = o.windows(4).position(|w| w == [head(op::DECORATE, 4), 64, dec::ARRAY_STRIDE, 16]).unwrap();
+    o[at + 3] = 4;
+    assert_eq!(cs_img_ubo::rewrite(&o, &b((4, &c1[..])), 32), Ok(None));
+    // past the constants' end, or with none, it is not known
+    assert_eq!(cs_img_ubo::rewrite(&w, &b((4, &c1[..24])), 32), Ok(None));
+    assert_eq!(cs_img_ubo::rewrite(&w, &b((u32::MAX, &c1[..])), 32), Ok(None));
+}
+
+#[test]
+fn an_array_with_a_copied_chain_stays() {
+    let b = cs_img_ubo::Bindings { uboptr: &[2], uboptr_regs: &[2], c0: 1, c1: (u32::MAX, &[]), noslot: &[3], used: 0b1110 };
+    let mut w = guarded(true);
+    let at = w.windows(4).position(|w| w == [head(op::LOAD, 4), 10, 54, 53]).unwrap();
+    w.splice(at..at, [head(op::COPY_OBJECT, 4), 9, 60, 53]);
+    assert_eq!(cs_img_ubo::rewrite(&w, &b, 32), Ok(None));
+}
+
+/// Runs the rewrite over the compute shaders of a folder (`NOSLOT_DIR`: its `list.txt`, one line a module).
+#[test]
+fn corpus_noslot() {
+    let Ok(dir) = std::env::var("NOSLOT_DIR") else { return };
+    for l in std::fs::read_to_string(format!("{dir}/list.txt")).unwrap().lines() {
+        let f: Vec<&str> = l.split(' ').collect();
+        let num = |s: &str| -> Vec<i64> { if s == "-" { vec![] } else { s.split(',').map(|x| x.parse().unwrap()).collect() } };
+        let u: Vec<u32> = num(f[1]).iter().map(|&x| x as u32).collect();
+        let g: Vec<i16> = num(f[2]).iter().map(|&x| x as i16).collect();
+        let ns: Vec<u32> = f[4].split(',').map(|x| x.split(':').next().unwrap().parse().unwrap()).collect();
+        let w: Vec<u32> = std::fs::read(format!("{dir}/{}", f[0])).unwrap().chunks(4).map(|c| u32::from_le_bytes(c.try_into().unwrap())).collect();
+        // the binding of the shader's own constants and their bytes in hex
+        let (at, hex) = f.get(6).and_then(|x| x.split_once(':')).unwrap_or(("4294967295", ""));
+        let c1: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect();
+        let b = cs_img_ubo::Bindings { uboptr: &u, uboptr_regs: &g, c0: f[3].parse().unwrap_or(u32::MAX), c1: (at.parse().unwrap(), &c1), noslot: &ns, used: f[5].parse().unwrap() };
+        match cs_img_ubo::rewrite(&w, &b, 32) {
+            Ok(Some((o, s))) => {
+                std::fs::write(format!("{dir}/out-{}", f[0]), o.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).unwrap();
+                let um = s.iter().filter(|x| ns_float(&f, x.orig_bind)).fold(0u64, |m, x| m | 1 << x.binding);
+                if um != 0 {
+                    match img_retype::retype(&o, 0, um, 0) {
+                        Ok(Some(o)) => std::fs::write(format!("{dir}/uint-{}", f[0]), o.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>()).unwrap(),
+                        e => println!("RETYPE {} {:?}", f[0], e.err()),
+                    }
+                }
+                println!("OK {} -> {} sites {:?}", f[..6].join(" "), s.len(), s.iter().map(|x| (x.binding, x.orig_bind, x.ubo_reg, x.ubo_off, x.writes)).collect::<Vec<_>>());
+            }
+            Ok(None) => println!("NONE {}", f[..6].join(" ")),
+            Err(e) => println!("ERR {}: {e}", f[0]),
+        }
+    }
+}
+
+/// flags 8: a float image of unknown format
+fn ns_float(f: &[&str], b: u32) -> bool {
+    f[4].split(',').any(|x| x == format!("{b}:5:8"))
+}

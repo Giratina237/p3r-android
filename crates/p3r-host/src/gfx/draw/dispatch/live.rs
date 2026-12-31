@@ -168,6 +168,18 @@ impl Api for Live {
         }
     }
 
+    fn refresh(&mut self, cb: VkCommandBuffer) {
+        crate::gfx::tex::refresh::flush(cb);
+    }
+
+    fn refresh_barrier(&mut self) -> bool {
+        crate::gfx::tex::refresh::after_barrier()
+    }
+
+    fn refresh_late(&mut self, cb: VkCommandBuffer) {
+        crate::gfx::tex::refresh::flush_late(cb);
+    }
+
     fn barrier(&mut self, cb: VkCommandBuffer) {
         crate::gfx::tex::barrier::full(cb);
     }
@@ -199,6 +211,9 @@ impl Api for Live {
     }
 
     fn log(&mut self, d: &mut Draw, n: usize, key: u64, groups: u64) {
+        if crate::gfx::tex::refresh::traced() {
+            trace_texels(d, n, key, groups);
+        }
         unsafe extern "C" {
             static vka_env_gen: std::sync::atomic::AtomicU32;
         }
@@ -314,6 +329,26 @@ pub fn census(d: &mut Draw, frame: u64) {
 }
 
 /// `DM_VK_LOG_CS`: the memory a dispatch uses, at most 4,000 lines a run.
+/// `DM_VK_PART_TRACE`: the buffer textures a dispatch stores into, and the first words the memory holds now, which
+/// are an earlier frame's.
+fn trace_texels(d: &Draw, n: usize, key: u64, groups: u64) {
+    use crate::gfx::draw::dispatch::CS;
+    let mut s = String::new();
+    for r in d.walk.r[CS][..n].iter().filter(|r| r.what == crate::gfx::bind::what::IMG && i32::from(r.desc) == VK_DESCRIPTOR_TYPE_STORAGE_TEXEL_BUFFER) {
+        let Some((addr, elems, fmt)) = crate::gfx::tex::id::buffer(r.tid) else {
+            s += &format!("; binding {} ID {}: no buffer texture", r.binding, r.tid);
+            continue;
+        };
+        let mut b = [0u8; 32];
+        let read = crate::sys::mem_read(addr as u64, &mut b);
+        let words: Vec<String> = b.chunks_exact(4).map(|w| format!("{:x}", u32::from_le_bytes([w[0], w[1], w[2], w[3]]))).collect();
+        s += &format!("; binding {} ID {} at {addr:#x}, {elems} elements, format {fmt:#x}: {}", r.binding, r.tid, if read { words.join(" ") } else { "not readable".into() });
+    }
+    if !s.is_empty() || d.walk.pool[CS] != 0 {
+        crate::vlog!("part-trace frame {}: cs {key:016x} {groups} groups, reads the pool {}{s}", crate::gfx::tex::sys::frame(), d.walk.pool[CS] != 0);
+    }
+}
+
 fn log_buffers(d: &Draw, n: usize, key: u64, groups: u64) {
     static LINES: AtomicU64 = AtomicU64::new(0);
     if LINES.fetch_add(1, Relaxed) >= 4000 {

@@ -134,6 +134,8 @@ pub struct Entry {
     pub v: ViewObj,
     pub has_v: bool,
     pub img: bool,
+    /// A buffer texture registered since its slot was last written: its image is made with the slot.
+    pub fresh: bool,
     /// The texture's pool's Initialize serial at registration (`nvn_pool_live`).
     pub pgen: u64,
 }
@@ -319,6 +321,7 @@ impl Registry {
                 }
                 e.img = img;
                 e.pgen = pgen;
+                e.fresh = !img && t.serial != 0 && t.d.target == TARGET_BUFFER;
             }
         }
         self.buffers.note(id, t);
@@ -337,10 +340,26 @@ impl Registry {
         tisbuf()[id as usize].store(buf as u8, Ordering::Release);
     }
 
+    /// The buffer texture `serial` of `id` is not new any more: its image was made, or let go. One the game
+    /// registered there since stays new.
+    pub fn made(&mut self, id: i32, serial: u64) {
+        if self.pages.lookup(id).is_some_and(|e| e.fresh && e.t.serial == serial) && let Some(e) = self.pages.add(id) {
+            e.fresh = false;
+        }
+    }
+
     /// `treg_lookup`: the entry of an ID, or none when no page holds it.
     pub fn lookup(&self, id: i32) -> Option<&Entry> {
         self.pages.lookup(id)
     }
+}
+
+/// The image of `id` goes: its slot is written again, and no new one is made before the pool is read at it.
+fn evicted(c: &mut Cache, id: i32) {
+    if let Some(serial) = c.reg.lookup(id).map(|e| e.t.serial) {
+        c.reg.made(id, serial);
+    }
+    c.reg.tex_dirty.add(1 << 20, id);
 }
 
 /// The image a registered ID names, or null.
@@ -375,7 +394,7 @@ pub fn redirty(c: &mut Cache, im: Option<*mut Img>) -> u32 {
                     continue;
                 }
                 if id < GPU && (*e).sweep_buffer != 0 {
-                    c.reg.tex_dirty.add(1 << 20, id);
+                    evicted(c, id);
                     nid += 1;
                 }
             }
@@ -404,7 +423,7 @@ pub fn redirty(c: &mut Cache, im: Option<*mut Img>) -> u32 {
                 None => (*e).sweep_buffer != 0,
             };
             if id < GPU && hits {
-                c.reg.tex_dirty.add(1 << 20, id);
+                evicted(c, id);
                 nid += 1;
             }
         }

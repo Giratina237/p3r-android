@@ -16,6 +16,7 @@ use super::remake;
 use super::sys;
 use super::tables_vk;
 use super::viewof;
+use crate::gfx::tex_layout::TARGET_BUFFER;
 use super::wback;
 use crate::gfx::vka::tex::Img;
 use crate::gfx::vk::*;
@@ -94,7 +95,21 @@ pub fn write_tex(id: i32, cb: VkCommandBuffer) -> Option<Write> {
     // DM_VK_EAGER_TEX: the slot's image is made here when it is not made yet. A slot the GPU read through
     // the pool while it held the null view (PFB_WANT) is made here as a first use. The bit is cleared
     // BEFORE the image is made.
-    let want = pool_reads::state(&mut cache::lock()).map_or(false, |s| has(s, id, pool_reads::WANT));
+    let mut want = pool_reads::state(&mut cache::lock()).map_or(false, |s| has(s, id, pool_reads::WANT));
+    if !want && e.fresh && crate::vka_env!("DM_VK_TBUF_EAGER", 1) != 0 {
+        // A buffer texture the game just made: a shader may read it through the pool in this very submission, and
+        // the read is only reported a frame or more later. Without its image the slot would show the memory of the
+        // texture that had the ID before.
+        let mut c = cache::lock();
+        want = c.map_get(e.t.serial).is_none() && pool_reads::state(&mut c).is_some();
+        if want && super::refresh::traced() {
+            let old = c.slots[0].get(id as u32).map_or(0, |(_, serial)| serial);
+            sys::log(&format!("part-trace frame {}: texture ID {id} has a new buffer texture, serial {} at {}, image made at once (the slot shows serial {old})", sys::frame(), e.t.serial, ptr(e.t.mem as usize)));
+        }
+    }
+    if e.fresh {
+        cache::lock().reg.made(id, e.t.serial);
+    }
     if want {
         let mut c = cache::lock();
         if let Some(s) = pool_reads::state(&mut c) {
@@ -349,7 +364,7 @@ mod tests {
         t.serial = 5;
         t.mem = 0x1000 as *mut u8;
         t.pool = pool;
-        Entry { t, v: Default::default(), has_v: false, img: false, pgen }
+        Entry { t, v: Default::default(), has_v: false, img: false, fresh: false, pgen }
     }
 
     #[test]
@@ -489,6 +504,54 @@ mod tests {
             assert_eq!(c.pfb.made, 2);
             assert_eq!(c.pfb.again, 1);
         }
+    }
+
+    #[test]
+    fn a_new_buffer_texture_gets_its_image_with_its_slot() {
+        let _g = guard();
+        setup();
+        let _ = pool_reads::avail();
+        let im = put_id(9, false, 0);
+        let new = |serial: u64, target: i32| {
+            // SAFETY: im is the image under test.
+            unsafe { (*im).d.target = target };
+            let mut c = cache::lock();
+            let mut t = TexObj::default();
+            t.serial = serial;
+            t.d = TexDesc { target, format: 0x25, width: 64, height: 1, depth: 1, levels: 1, ..Default::default() };
+            c.reg.register(9, Some(&t), None, false, 0);
+            drop(c);
+            write_tex(9, VkCommandBuffer::NULL).unwrap();
+            cache::lock().map_get(serial)
+        };
+        assert!(new(2008, TARGET_2D).is_none());
+        // never read through the pool before, and made
+        let im = new(2009, TARGET_BUFFER).unwrap();
+        assert!(!cache::lock().reg.lookup(9).unwrap().fresh);
+        // another texture's mark is not this one's to clear
+        {
+            let mut c = cache::lock();
+            let t = c.reg.lookup(9).unwrap().t;
+            c.reg.register(9, Some(&t), None, false, 0);
+            c.reg.made(9, 2008);
+            assert!(c.reg.lookup(9).unwrap().fresh);
+        }
+        // evicted: written again, but not made again until it is read
+        {
+            let mut c = cache::lock();
+            let t = c.reg.lookup(9).unwrap().t;
+            c.reg.register(9, Some(&t), None, false, 0);
+            registry::redirty(&mut c, Some(im));
+            assert!(!c.reg.lookup(9).unwrap().fresh);
+            c.map_del(2009);
+        }
+        write_tex(9, VkCommandBuffer::NULL).unwrap();
+        assert!(cache::lock().map_get(2009).is_none());
+        // a storage image's registration is not a buffer to read
+        let mut c = cache::lock();
+        let t = c.reg.lookup(9).unwrap().t;
+        c.reg.register(9, Some(&t), None, true, 0);
+        assert!(!c.reg.lookup(9).unwrap().fresh);
     }
 
     #[test]

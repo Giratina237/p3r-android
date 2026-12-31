@@ -26,16 +26,27 @@ pub fn linger(on: bool, has_mem: bool, gpu_owned: bool, refs: i32, lingering: bo
 /// copy carries the original's serial, so the copy's Finalize must not let go of the original's image.
 /// A Finalize, or a re-Initialize, of an object ends the texture unless another object is its owner and
 /// still holds the texture's magic and serial.
+///
+/// The game does not finalize every texture: the memory of the object is let go and another texture is
+/// initialized there. The object's last serial (the second table, with whether it is a buffer texture) says
+/// then that the one before is over; a buffer texture's goes into the third, for [`super::forget`]. Not
+/// another's: a copy of its object may still be drawn to, and what the GPU drew is only in its image.
 #[derive(Default)]
-pub struct Owners(pub HashMap<u64, usize>);
+pub struct Owners(pub HashMap<u64, usize>, HashMap<usize, (u64, bool)>, pub Vec<u64>);
 
 impl Owners {
     /// nvnTextureInitialize on `obj` gave it `serial`. A null serial or object is not recorded.
-    pub fn own(&mut self, serial: u64, obj: usize) {
+    pub fn own(&mut self, serial: u64, obj: usize, buffer: bool) {
         if serial == 0 || obj == 0 {
             return;
         }
         self.0.insert(serial, obj);
+        if let Some((before, true)) = self.1.insert(obj, (serial, buffer))
+            && before != serial
+            && self.0.get(&before) == Some(&obj)
+        {
+            self.2.push(before);
+        }
     }
 
     /// A Finalize (or a re-Initialize) of `obj` for `serial`: true = it ends the texture (the owner's
@@ -50,7 +61,11 @@ impl Owners {
                 return false;
             }
         }
-        self.0.remove(&serial);
+        if let Some(o) = self.0.remove(&serial)
+            && self.1.get(&o).is_some_and(|l| l.0 == serial)
+        {
+            self.1.remove(&o);
+        }
         true
     }
 }
@@ -90,10 +105,10 @@ mod tests {
         let mut o = Owners::default();
         // an unused table answers true
         assert!(o.release(1, 100, |_, _| true));
-        o.own(0, 100); // null serial: not recorded
-        o.own(1, 0); // null object: not recorded
+        o.own(0, 100, false); // null serial: not recorded
+        o.own(1, 0, false); // null object: not recorded
         assert!(o.0.is_empty());
-        o.own(7, 100);
+        o.own(7, 100, false);
         // a copy (obj 200) whose owner (100) still holds: not ended
         assert!(!o.release(7, 200, |obj, _| obj == 100));
         // the owner itself finalizes: ended, entry dropped

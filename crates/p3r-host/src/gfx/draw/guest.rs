@@ -61,7 +61,10 @@ pub fn cpu_read(api: &mut impl Api, q: &Ubq, addr: u64, out: &mut [u8]) -> bool 
 /// recorded before it that the GPU has not done. An address read without them can be the one memory held
 /// before an update, and the draw then pulls another object's vertices.
 pub fn read_word(api: &mut impl Api, q: &Ubq, addr: u64, out: &mut [u8]) -> bool {
-    if !out.is_empty() && api.gw_has() && api.cpu_read_gpu(addr, out) && api.gw_overlay(addr, out) {
+    if !out.is_empty() && api.gw_has() && api.cpu_read_gpu(addr, out) {
+        // also when a shader may have stored over it since: the range of such a store is often the rest of the
+        // memory block, and the updates recorded before are nearer to the truth than the bytes without them
+        api.gw_overlay(addr, out);
         if !q.is_empty() {
             q.apply(addr, out);
         }
@@ -544,10 +547,10 @@ mod tests {
         assert!(read_word(&mut f, &d.ub.q, BASE, &mut w));
         assert_eq!((w, f.calls.clone()), ([0, 0x55, 0x66, 3], vec!["gpu", "overlay"]));
         f.calls.clear();
-        // the overlay does not know: read again, without it
+        // the overlay does not know all of it: what it knows stays
         f.overlay_ok = false;
         assert!(read_word(&mut f, &d.ub.q, BASE, &mut w));
-        assert_eq!((w, f.calls.clone()), ([0, 1, 0x66, 3], vec!["gpu", "overlay", "gpu"]));
+        assert_eq!((w, f.calls.clone()), ([0, 1, 0x66, 3], vec!["gpu", "overlay"]));
         // not placed: the process read; nowhere: false
         assert!(read_word(&mut f, &d.ub.q, BASE + PLACED, &mut w));
         assert!(!read_word(&mut f, &d.ub.q, 0x10, &mut w));

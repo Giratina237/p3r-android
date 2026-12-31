@@ -371,7 +371,7 @@ mod tests {
     }
 
     fn entry(t: TexObj, v: Option<ViewObj>) -> Entry {
-        Entry { t, v: v.unwrap_or_default(), has_v: v.is_some(), img: false, pgen: 0 }
+        Entry { t, v: v.unwrap_or_default(), has_v: v.is_some(), img: false, fresh: false, pgen: 0 }
     }
 
     /// The type, level and layer range, aspect and swizzle of the view made last.

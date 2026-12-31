@@ -41,6 +41,9 @@ struct Fake {
     walk: Vec<crate::gfx::bind::Res>,
     pend: usize,
     cleared: u64,
+    refreshed: u32,
+    game_barrier: bool,
+    pool: i32,
 }
 
 impl Fake {
@@ -64,6 +67,9 @@ impl Fake {
             walk: vec![],
             pend: 0,
             cleared: 0,
+            refreshed: 0,
+            game_barrier: false,
+            pool: 0,
         }
     }
     fn say(&mut self, s: impl Into<String>) {
@@ -170,6 +176,13 @@ impl Api for Fake {
     fn fb_loop_take(&mut self) {
         self.say("fb_take");
     }
+    fn refresh(&mut self, _cb: VkCommandBuffer) {
+        self.refreshed += 1;
+    }
+    fn refresh_late(&mut self, _cb: VkCommandBuffer) {}
+    fn refresh_barrier(&mut self) -> bool {
+        std::mem::take(&mut self.game_barrier)
+    }
     fn barrier(&mut self, cb: VkCommandBuffer) {
         if self.pend == cb.0 {
             self.pend = 0;
@@ -218,6 +231,7 @@ impl Api for Fake {
 impl Later for Fake {
     fn walk(&mut self, d: &mut Draw, _s: &DState, _sh: &Stages) {
         d.walk.n[5] = self.walk.len() as i32;
+        d.walk.pool[5] = self.pool;
         d.walk.r[5][..self.walk.len()].copy_from_slice(&self.walk);
         self.say("walk");
     }
@@ -469,6 +483,25 @@ fn two_in_a_row_save_a_barrier_and_one_before_a_draw_settles() {
         "dispatches up to frame 2: 1.0 a frame; barriers after them recorded 0.5 a frame, not needed 0.5 (DM_VK_DISPATCH_ORDER); most: 00000000000000ab from main+0x234 1.0 a frame (1 groups each)"
     );
     assert_eq!(d.disp.census_line(3, 0, |_| None), None);
+}
+
+#[test]
+fn images_over_stores_are_looked_at_before_a_shader_that_may_read_them() {
+    let mut f = Fake::new(shader(0x11, 0));
+    let (mut d, mut s) = (draw(), dstate());
+    let mut go = |f: &mut Fake, key: u64, pool: i32| {
+        f.program.as_mut().unwrap().sh[5] = shader(key, 0);
+        f.pool = pool;
+        run(f, &mut d, &mut s, dp(1, 1, 1, 0));
+        f.refreshed
+    };
+    // one shader in a row, then one that does not read the pool
+    assert_eq!((go(&mut f, 0x11, 1), go(&mut f, 0x11, 1), go(&mut f, 0x12, 0)), (0, 0, 0));
+    // it reads the pool, and another shader ran since
+    assert_eq!((go(&mut f, 0x12, 1), go(&mut f, 0x12, 1)), (1, 1));
+    // the same shader after a barrier of the game
+    f.game_barrier = true;
+    assert_eq!((go(&mut f, 0x12, 1), go(&mut f, 0x12, 1)), (2, 2));
 }
 
 #[test]

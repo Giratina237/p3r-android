@@ -122,6 +122,7 @@ pub fn prune(c: &mut Cache) {
         return;
     }
     // Dead render targets go whatever the cache's size.
+    super::forget::step(c, cur);
     dead_sweep(c, cur);
     let cfg = evict::cfg();
     limit_update(c, cur);
