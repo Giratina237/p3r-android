@@ -46,11 +46,24 @@ jobs:
         run: |
           SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" \
+          set +o pipefail
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          set -o pipefail
+          if ! "$SDK/cmdline-tools/latest/bin/sdkmanager" \
             "platforms;android-36" \
             "build-tools;35.0.0" \
             "ndk;${NDK_VERSION}" \
-            "cmake;3.22.1" >/dev/null
+            "cmake;3.22.1" >"$RUNNER_TEMP/sdk.log" 2>&1; then
+            "$SDK/cmdline-tools/latest/bin/sdkmanager" \
+              "platforms;android-36" \
+              "build-tools;35.0.0" \
+              "ndk;${NDK_VERSION}" \
+              "cmake;3.22.1" >>"$RUNNER_TEMP/sdk.log" 2>&1 || {
+              msg=$(tail -n 20 "$RUNNER_TEMP/sdk.log" | sed 's/%/%25/g' | tr '\r\n' '  ')
+              echo "::error title=sdkmanager failed::$msg"
+              exit 1
+            }
+          fi
 
       - name: Prepare Bloodframe and SPIRV-Tools from v1.4.0 release
         run: |
@@ -159,7 +172,7 @@ jobs:
               # Check libhook_impl.so does not leak android_get_exported_namespace
               hook = pathlib.Path(td) / "lib/arm64-v8a/libhook_impl.so"
               if "android_get_exported_namespace" in exported_syms(hook):
-                  print("ERROR: libhook_impl.so leaks android_get_exported_namespace!")
+                  print("::error title=libhook_impl leak::libhook_impl.so leaks android_get_exported_namespace!")
                   sys.exit(1)
               print("OK: libhook_impl.so does not leak android_get_exported_namespace")
 
@@ -176,7 +189,7 @@ jobs:
                           if name not in allowed:
                               missing.append(name)
                   if missing:
-                      print(f"ERROR: {p.name} references symbols missing in API 30: {missing[:20]}")
+                      print(f"::error title=API 30 missing symbols::{p.name} missing: {missing[:20]}")
                       failed = True
                   else:
                       print(f"OK: {p.name} (all undefined symbols present in API 30 / bundled libs)")
