@@ -144,6 +144,9 @@ jobs:
           sysroot_lib = next((ndk / "toolchains/llvm/prebuilt").glob("*/sysroot/usr/lib/aarch64-linux-android/30"))
 
           def exported_syms(so_path):
+              with open(so_path, "rb") as f:
+                  if f.read(4) != b"\x7fELF":
+                      return set()  # skip linker scripts such as libc++.so
               out = subprocess.check_output([str(nm), "-D", "--defined-only", str(so_path)], text=True)
               syms = set()
               for line in out.splitlines():
