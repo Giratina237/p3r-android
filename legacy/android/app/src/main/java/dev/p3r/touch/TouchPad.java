@@ -242,9 +242,11 @@ public final class TouchPad extends View {
             screen[5] = cutout.getSafeInsetRight();
             screen[6] = cutout.getSafeInsetBottom();
         }
-        for (int position = RoundedCorner.POSITION_TOP_LEFT; position <= RoundedCorner.POSITION_BOTTOM_LEFT; position++) {
-            RoundedCorner corner = insets.getRoundedCorner(position);
-            if (corner != null) screen[7] = Math.max(screen[7], corner.getRadius());
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            for (int position = RoundedCorner.POSITION_TOP_LEFT; position <= RoundedCorner.POSITION_BOTTOM_LEFT; position++) {
+                RoundedCorner corner = insets.getRoundedCorner(position);
+                if (corner != null) screen[7] = Math.max(screen[7], corner.getRadius());
+            }
         }
     }
 

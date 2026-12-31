@@ -95,10 +95,8 @@ unsafe fn write_report(buf: *mut c_char, n: c_int) -> c_int {
     let app = VkApplicationInfo {
         pApplicationName: c"nxnative readiness".as_ptr(),
         pEngineName: c"nxnative".as_ptr(),
-        apiVersion: if api_version >= VK_API_VERSION_1_3 {
+        apiVersion: if api_version >= VK_API_VERSION_1_1 {
             VK_API_VERSION_1_3
-        } else if api_version >= VK_API_VERSION_1_1 {
-            VK_API_VERSION_1_1
         } else {
             VK_API_VERSION_1_0
         },

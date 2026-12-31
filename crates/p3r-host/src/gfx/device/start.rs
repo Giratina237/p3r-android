@@ -171,9 +171,13 @@ fn init_once() -> c_int {
         // SAFETY: api outlives the call.
         unsafe { vka::vkEnumerateInstanceVersion(&mut api) };
     }
-    if api < VK_API_VERSION_1_3 {
-        vred!("Vulkan instance {}.{}: the replay needs 1.3", ver_major(api), ver_minor(api));
+    let loader11 = api < VK_API_VERSION_1_3;
+    if api < VK_API_VERSION_1_1 {
+        vred!("Vulkan instance {}.{}: the replay needs a 1.1 loader and a 1.3 device", ver_major(api), ver_minor(api));
         return 0;
+    }
+    if loader11 {
+        vlog!("Vulkan loader {}.{}: the instance asks for 1.3, the device's own version decides", ver_major(api), ver_minor(api));
     }
 
     let mut ne = 0u32;
@@ -302,7 +306,28 @@ fn init_once() -> c_int {
     dv().display_timing = c.display_timing as c_int;
     dv().bf = c.bf as c_int;
     dv().mem_budget = c.mem_budget as c_int;
-    let dnames: Vec<*const c_char> = c.list.iter().map(|s| s.as_ptr()).collect();
+    let mut dnames: Vec<*const c_char> = c.list.iter().map(|s| s.as_ptr()).collect();
+    if loader11 {
+        const L11: &[&CStr] = &[
+            c"VK_KHR_dynamic_rendering",
+            c"VK_EXT_extended_dynamic_state",
+            c"VK_EXT_extended_dynamic_state2",
+            c"VK_KHR_draw_indirect_count",
+            c"VK_KHR_buffer_device_address",
+            c"VK_KHR_timeline_semaphore",
+            c"VK_KHR_synchronization2",
+            c"VK_EXT_host_query_reset",
+        ];
+        let mut got = String::new();
+        for &ext in L11 {
+            if dhas.has(ext) && !c.list.iter().any(|s| s.to_bytes() == ext.to_bytes()) {
+                dnames.push(ext.as_ptr());
+                got.push(' ');
+                got.push_str(&ext.to_string_lossy()[3..]);
+            }
+        }
+        vlog!("Vulkan 1.1 loader: enabled promoted extensions:{}", if got.is_empty() { " none" } else { &got });
+    }
 
     // Every feature the device has, but robustness and capture-replay (they cost and nothing needs
     // them); the shader side takes what it needs from the same device.
@@ -411,6 +436,59 @@ fn init_once() -> c_int {
     }
     // SAFETY: the device is made and outlives the lookups.
     unsafe { fns::load_device(&mut *addr_of_mut!(vk), |name| vka::vkGetDeviceProcAddr(dv().dev, name.as_ptr())) };
+    if loader11 {
+        let mut fixed = 0i32;
+        let mut still = 0i32;
+        let mut miss = String::new();
+        macro_rules! fallback {
+            ($field:ident, $alt:literal) => {
+                if unsafe { (*addr_of!(vk)).$field }.is_none() {
+                    if let Some(p) = dev_sym($alt) {
+                        unsafe { (*addr_of_mut!(vk)).$field = Some(transmute(p)) };
+                        fixed += 1;
+                    } else {
+                        still += 1;
+                        miss.push(' ');
+                        miss.push_str(stringify!($field));
+                    }
+                }
+            };
+        }
+        fallback!(vkCmdBeginRendering, c"vkCmdBeginRenderingKHR");
+        fallback!(vkCmdEndRendering, c"vkCmdEndRenderingKHR");
+        fallback!(vkCmdBindVertexBuffers2, c"vkCmdBindVertexBuffers2EXT");
+        fallback!(vkCmdSetCullMode, c"vkCmdSetCullModeEXT");
+        fallback!(vkCmdSetFrontFace, c"vkCmdSetFrontFaceEXT");
+        fallback!(vkCmdSetPrimitiveTopology, c"vkCmdSetPrimitiveTopologyEXT");
+        fallback!(vkCmdSetDepthTestEnable, c"vkCmdSetDepthTestEnableEXT");
+        fallback!(vkCmdSetDepthWriteEnable, c"vkCmdSetDepthWriteEnableEXT");
+        fallback!(vkCmdSetDepthCompareOp, c"vkCmdSetDepthCompareOpEXT");
+        fallback!(vkCmdSetDepthBoundsTestEnable, c"vkCmdSetDepthBoundsTestEnableEXT");
+        fallback!(vkCmdSetStencilTestEnable, c"vkCmdSetStencilTestEnableEXT");
+        fallback!(vkCmdSetStencilOp, c"vkCmdSetStencilOpEXT");
+        fallback!(vkCmdSetDepthBiasEnable, c"vkCmdSetDepthBiasEnableEXT");
+        fallback!(vkCmdSetRasterizerDiscardEnable, c"vkCmdSetRasterizerDiscardEnableEXT");
+        fallback!(vkCmdSetPrimitiveRestartEnable, c"vkCmdSetPrimitiveRestartEnableEXT");
+        fallback!(vkCmdDrawIndirectCount, c"vkCmdDrawIndirectCountKHR");
+        fallback!(vkCmdDrawIndexedIndirectCount, c"vkCmdDrawIndexedIndirectCountKHR");
+        fallback!(vkGetBufferDeviceAddress, c"vkGetBufferDeviceAddressKHR");
+        fallback!(vkGetSemaphoreCounterValue, c"vkGetSemaphoreCounterValueKHR");
+        fallback!(vkWaitSemaphores, c"vkWaitSemaphoresKHR");
+        fallback!(vkSignalSemaphore, c"vkSignalSemaphoreKHR");
+        if still > 0 {
+            vred!("Vulkan 1.1 loader: {fixed} commands resolved by extension name, still missing:{miss}");
+        } else {
+            vlog!("Vulkan 1.1 loader: all 1.2 / 1.3 commands found ({fixed} by extension name)");
+        }
+        if unsafe { (*addr_of!(vk)).vkCmdBeginRendering }.is_none()
+            || unsafe { (*addr_of!(vk)).vkCmdEndRendering }.is_none()
+            || unsafe { (*addr_of!(vk)).vkWaitSemaphores }.is_none()
+            || unsafe { (*addr_of!(vk)).vkGetSemaphoreCounterValue }.is_none()
+        {
+            vred!("Vulkan 1.1 loader: missing dynamic rendering or timeline semaphore commands");
+            return 0;
+        }
+    }
 
     // Bounded draw ranges: the KHR entry, or the core one when maintenance5 is in the core.
     if fm5.maintenance5 == 0 {

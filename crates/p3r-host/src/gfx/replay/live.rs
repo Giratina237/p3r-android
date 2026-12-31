@@ -159,7 +159,7 @@ impl Driver for Host {
         unsafe { get(v().dev, pool, first, count, out.len() * 8, out.as_mut_ptr().cast(), stride, flags) }
     }
     fn reset_query_pool(&mut self, pool: VkQueryPool, first: u32, count: u32) {
-        if let Some(r) = dev_fn!(PFN_vkResetQueryPool, c"vkResetQueryPool") {
+        if let Some(r) = dev_fn!(PFN_vkResetQueryPool, c"vkResetQueryPool").or_else(|| dev_fn!(PFN_vkResetQueryPool, c"vkResetQueryPoolEXT")) {
             // SAFETY: the device is up and the pool is the ring's.
             unsafe { r(v().dev, pool, first, count) };
         }
@@ -190,7 +190,7 @@ impl Driver for Host {
         let mut f2 = VkPhysicalDeviceFeatures2 { sType: VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, pNext: ptr::from_mut(&mut f12).cast(), ..Default::default() };
         // SAFETY: the device is up and both structs outlive the call.
         unsafe { vka::vkGetPhysicalDeviceFeatures2(v().pd, &mut f2) };
-        let hreset = dev_fn!(PFN_vkResetQueryPool, c"vkResetQueryPool").is_some();
+        let hreset = dev_fn!(PFN_vkResetQueryPool, c"vkResetQueryPool").or_else(|| dev_fn!(PFN_vkResetQueryPool, c"vkResetQueryPoolEXT")).is_some();
         let get = dev_fn!(PFN_vkGetQueryPoolResults, c"vkGetQueryPoolResults").is_some();
         let host_query_reset = f12.hostQueryReset != 0 && hreset;
         let precise = f2.features.occlusionQueryPrecise != 0;

@@ -171,6 +171,7 @@ final class ScreenMode implements DisplayManager.DisplayListener {
         if (type == TYPE_INTERNAL) return Role.HANDHELD;
         boolean small = m.xdpi >= 20 && m.ydpi >= 20 && Math.hypot(m.widthPixels / m.xdpi, m.heightPixels / m.ydpi) <= LARGEST_CLIP_ON_INCHES;
         if (type == TYPE_EXTERNAL && small) return Role.HANDHELD;
+        if (android.os.Build.VERSION.SDK_INT < 31) return Role.NONE;
         return d.getDeviceProductInfo() != null ? Role.TV : Role.NONE;
     }
 

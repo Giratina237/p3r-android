@@ -6,6 +6,7 @@ import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 
@@ -18,7 +19,7 @@ final class SoundFocus {
     private final Settings settings;
     private final Handler main;
     private AudioFocusRequest request;
-    private AudioManager.OnModeChangedListener mode;
+    private Object mode;
     private boolean lost;
     private HandlerThread routes;
     private AudioDeviceCallback devices;
@@ -61,8 +62,11 @@ final class SoundFocus {
     void apply(Context c) {
         drop();
         if (mixing()) {
-            mode = m -> Host.audioInterrupt(call(m));
-            audio.addOnModeChangedListener(main::post, mode);
+            if (Build.VERSION.SDK_INT >= 31) {
+                AudioManager.OnModeChangedListener l = m -> Host.audioInterrupt(call(m));
+                mode = l;
+                audio.addOnModeChangedListener(main::post, l);
+            }
             Host.audioInterrupt(call(audio.getMode()));
             return;
         }
@@ -85,7 +89,7 @@ final class SoundFocus {
 
     private static boolean call(int mode) {
         return mode == AudioManager.MODE_RINGTONE || mode == AudioManager.MODE_IN_CALL || mode == AudioManager.MODE_CALL_SCREENING
-                || mode == AudioManager.MODE_CALL_REDIRECT;
+                || (Build.VERSION.SDK_INT >= 33 && mode == AudioManager.MODE_CALL_REDIRECT);
     }
 
     /** Back in front: a focus lost for good has no return without asking again. */
@@ -95,7 +99,7 @@ final class SoundFocus {
     }
 
     private void drop() {
-        if (mode != null) audio.removeOnModeChangedListener(mode);
+        if (mode != null && Build.VERSION.SDK_INT >= 31) audio.removeOnModeChangedListener((AudioManager.OnModeChangedListener) mode);
         if (request != null) audio.abandonAudioFocusRequest(request);
         mode = null;
         request = null;

@@ -1,0 +1,194 @@
+name: Build Android 11 APK
+
+on:
+  push:
+    branches: [feat/android-11]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android11-p3r-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NDK_VERSION: "28.2.13676358"
+      APP_VERSION: "1.4.0-a11"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Rust (aarch64-linux-android)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-home-cache-cleanup: true
+
+      - name: Install Android SDK / NDK components
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" \
+            "platforms;android-36" \
+            "build-tools;35.0.0" \
+            "ndk;${NDK_VERSION}" \
+            "cmake;3.22.1" >/dev/null
+
+      - name: Prepare Bloodframe and SPIRV-Tools from v1.4.0 release
+        run: |
+          WORK="$RUNNER_TEMP/work"
+          mkdir -p "$WORK/bloodframe/jni/arm64-v8a" "$WORK/bloodframe/assets" "$WORK/spvtools" "$WORK/ref"
+          curl -fsSL -o "$WORK/ref/update.apk" \
+            "https://github.com/ducvd89/p3r-android/releases/download/v1.4.0/update.apk"
+          unzip -qo "$WORK/ref/update.apk" \
+            "lib/arm64-v8a/libSPIRV-Tools-shared.so" \
+            "lib/arm64-v8a/libbloodframe.so" \
+            "lib/arm64-v8a/libc++_shared.so" \
+            "assets/bloodframe/*" \
+            -d "$WORK/ref"
+          cp "$WORK/ref/lib/arm64-v8a/libSPIRV-Tools-shared.so" "$WORK/spvtools/"
+          cp "$WORK/ref/lib/arm64-v8a/libbloodframe.so" "$WORK/bloodframe/jni/arm64-v8a/"
+          cp "$WORK/ref/lib/arm64-v8a/libc++_shared.so" "$WORK/bloodframe/jni/arm64-v8a/"
+          cp -R "$WORK/ref/assets/bloodframe" "$WORK/bloodframe/assets/"
+          echo "P3R_BLOODFRAME=$WORK/bloodframe" >> "$GITHUB_ENV"
+          echo "P3R_SPIRV=$WORK/spvtools/libSPIRV-Tools-shared.so" >> "$GITHUB_ENV"
+
+      - name: Run Rust workspace unit tests
+        run: cargo test --workspace
+
+      - name: Build native libraries and stage app
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
+        run: |
+          cargo fetch --locked --target aarch64-linux-android
+          tools/app/stage.sh
+
+      - name: Check Android lint (NewApi / InlinedApi at minSdk 30)
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
+        run: |
+          cd legacy/android/app
+          ./gradlew lintDebug -PappVersion="$APP_VERSION" -PupdateRepo="${{ github.repository }}"
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET, sys, pathlib
+          report = pathlib.Path("build/reports/lint-results-debug.xml")
+          if not report.is_file():
+              print("Lint report not found:", report)
+              sys.exit(1)
+          root = ET.parse(report).getroot()
+          bad = [i for i in root.findall("issue") if i.attrib.get("id") in ("NewApi", "InlinedApi")]
+          for i in bad:
+              loc = i.find("location")
+              f = loc.attrib.get("file", "") if loc is not None else ""
+              ln = loc.attrib.get("line", "") if loc is not None else ""
+              print(f"[{i.attrib.get('id')}] {f}:{ln} - {i.attrib.get('message')}")
+          print(f"NewApi/InlinedApi count: {len(bad)}")
+          sys.exit(1 if bad else 0)
+          PY
+
+      - name: Build signed APK
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
+        run: |
+          cd legacy/android/app
+          ./gradlew assembleRelease -PappVersion="$APP_VERSION" -PupdateRepo="${{ github.repository }}"
+          cp build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/p3r-android-${APP_VERSION}.apk"
+          ls -lh "$RUNNER_TEMP/p3r-android-${APP_VERSION}.apk"
+
+      - name: Verify APK native libraries against Android API 30
+        env:
+          ANDROID_HOME: ${{ env.ANDROID_SDK_ROOT || env.ANDROID_HOME }}
+        run: |
+          python3 - <<'PY'
+          import os, pathlib, subprocess, sys, zipfile, tempfile
+
+          ndk = pathlib.Path(os.environ["ANDROID_HOME"]) / "ndk" / os.environ["NDK_VERSION"]
+          llvm_bin = next((ndk / "toolchains/llvm/prebuilt").glob("*/bin"))
+          readelf = llvm_bin / "llvm-readelf"
+          nm = llvm_bin / "llvm-nm"
+          sysroot_lib = next((ndk / "toolchains/llvm/prebuilt").glob("*/sysroot/usr/lib/aarch64-linux-android/30"))
+
+          def exported_syms(so_path):
+              out = subprocess.check_output([str(nm), "-D", "--defined-only", str(so_path)], text=True)
+              syms = set()
+              for line in out.splitlines():
+                  parts = line.split()
+                  if len(parts) >= 3:
+                      syms.add(parts[-1].split("@")[0])
+              return syms
+
+          api30_syms = set()
+          for so in sysroot_lib.glob("*.so"):
+              api30_syms |= exported_syms(so)
+
+          apk = pathlib.Path(os.environ["RUNNER_TEMP"]) / f"p3r-android-{os.environ['APP_VERSION']}.apk"
+          with tempfile.TemporaryDirectory() as td:
+              with zipfile.ZipFile(apk) as z:
+                  sos = [n for n in z.namelist() if n.startswith("lib/arm64-v8a/") and n.endswith(".so")]
+                  for n in sos:
+                      z.extract(n, td)
+              # Also include symbols defined by bundled .so files (e.g. libc++_shared.so, libhook_impl.so)
+              bundled_syms = set()
+              so_paths = [pathlib.Path(td) / n for n in sos]
+              for p in so_paths:
+                  bundled_syms |= exported_syms(p)
+              allowed = api30_syms | bundled_syms
+
+              # Check libhook_impl.so does not leak android_get_exported_namespace
+              hook = pathlib.Path(td) / "lib/arm64-v8a/libhook_impl.so"
+              if "android_get_exported_namespace" in exported_syms(hook):
+                  print("ERROR: libhook_impl.so leaks android_get_exported_namespace!")
+                  sys.exit(1)
+              print("OK: libhook_impl.so does not leak android_get_exported_namespace")
+
+              failed = False
+              for p in sorted(so_paths):
+                  out = subprocess.check_output([str(nm), "-D", "--undefined-only", str(p)], text=True)
+                  missing = []
+                  for line in out.splitlines():
+                      parts = line.split()
+                      if len(parts) >= 2:
+                          kind, name = parts[-2], parts[-1].split("@")[0]
+                          if kind == "w":  # weak undefined is fine
+                              continue
+                          if name not in allowed:
+                              missing.append(name)
+                  if missing:
+                      print(f"ERROR: {p.name} references symbols missing in API 30: {missing[:20]}")
+                      failed = True
+                  else:
+                      print(f"OK: {p.name} (all undefined symbols present in API 30 / bundled libs)")
+              sys.exit(1 if failed else 0)
+          PY
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: p3r-android-${{ env.APP_VERSION }}
+          path: ${{ runner.temp }}/p3r-android-${{ env.APP_VERSION }}.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android11-v${{ env.APP_VERSION }}-${{ github.run_number }}
+          name: "P3R Android 11 v${{ env.APP_VERSION }} (run #${{ github.run_number }})"
+          prerelease: true
+          files: ${{ runner.temp }}/p3r-android-${{ env.APP_VERSION }}.apk

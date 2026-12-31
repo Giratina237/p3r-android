@@ -26,6 +26,7 @@
         android:largeHeap="true"
         android:appCategory="game"
         android:hasFragileUserData="true"
+        android:fullBackupContent="@xml/full_backup_content"
         android:dataExtractionRules="@xml/data_extraction_rules">
 
         <activity

@@ -227,7 +227,9 @@ final class Updates {
         PackageInstaller installer = context.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(context.getPackageName());
-        params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
+        if (android.os.Build.VERSION.SDK_INT >= 31) {
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED);
+        }
         int id = installer.createSession(params);
         try (PackageInstaller.Session session = installer.openSession(id)) {
             try (OutputStream out = session.openWrite("base.apk", 0, apk.length()); InputStream in = Files.newInputStream(apk.toPath())) {
@@ -236,7 +238,8 @@ final class Updates {
                 session.fsync(out);
             }
             Intent told = new Intent(context, UpdateReceiver.class);
-            session.commit(PendingIntent.getBroadcast(context, id, told, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE).getIntentSender());
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | (android.os.Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+            session.commit(PendingIntent.getBroadcast(context, id, told, flags).getIntentSender());
         } catch (IOException | RuntimeException e) {
             installer.abandonSession(id);
             throw e;

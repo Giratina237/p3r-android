@@ -40,9 +40,16 @@ public final class RumbleOut {
     private Handler ticker;
     private boolean ticking, muted, running;
 
+    @SuppressWarnings("deprecation")
     RumbleOut(Context c) {
-        Vibrator v = c.getSystemService(VibratorManager.class).getDefaultVibrator();
-        phone = v.hasVibrator() ? v : null;
+        Vibrator v;
+        if (Build.VERSION.SDK_INT >= 31) {
+            VibratorManager vm = c.getSystemService(VibratorManager.class);
+            v = vm != null ? vm.getDefaultVibrator() : null;
+        } else {
+            v = (Vibrator) c.getSystemService(Context.VIBRATOR_SERVICE);
+        }
+        phone = v != null && v.hasVibrator() ? v : null;
     }
 
     /** Right after the host started. */
@@ -56,6 +63,7 @@ public final class RumbleOut {
     }
 
     /** Routes each player again from the devices that have one. */
+    @SuppressWarnings("deprecation")
     synchronized void route(Controllers pads) {
         if (!running) return;
         Vibrator[] to = new Vibrator[PLAYERS];
@@ -66,8 +74,13 @@ public final class RumbleOut {
             InputDevice d = InputDevice.getDevice(id);
             int p = Host.devicePlayer(id);
             if (d == null || p < 0 || p >= PLAYERS) continue;
-            VibratorManager own = d.getVibratorManager();
-            to[p] = own.getVibratorIds().length > 0 ? own.getDefaultVibrator() : p == 0 ? phone : null;
+            if (Build.VERSION.SDK_INT >= 31) {
+                VibratorManager own = d.getVibratorManager();
+                to[p] = own.getVibratorIds().length > 0 ? own.getDefaultVibrator() : p == 0 ? phone : null;
+            } else {
+                Vibrator dv = d.getVibrator();
+                to[p] = dv != null && dv.hasVibrator() ? dv : p == 0 ? phone : null;
+            }
             gain[p] = GAIN[pads.rumbleLevel(d)];
         }
         for (int p = 0; p < PLAYERS; p++) set(p, to[p], gain[p]);
