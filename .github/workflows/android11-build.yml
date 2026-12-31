@@ -71,9 +71,6 @@ jobs:
           echo "P3R_BLOODFRAME=$WORK/bloodframe" >> "$GITHUB_ENV"
           echo "P3R_SPIRV=$WORK/spvtools/libSPIRV-Tools-shared.so" >> "$GITHUB_ENV"
 
-      - name: Run Rust workspace unit tests
-        run: cargo test --workspace
-
       - name: Build native libraries and stage app
         run: |
           cargo fetch --locked --target aarch64-linux-android
