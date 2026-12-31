@@ -151,13 +151,26 @@ public final class SteamActivity extends SteamPages {
         clearFiles();
         try (InputStream in = getContentResolver().openInputStream(uri)) {
             if (in == null) throw new IOException("the file cannot be read");
-            byte[] save = in.readNBytes(LARGEST + 1);
+            byte[] save = readAtMost(in, LARGEST + 1);
             if (save.length > LARGEST) throw new IOException("it is larger than a save");
             Files.write(new File(files, "picked.sav").toPath(), save);
             choose(files);
         } catch (IOException | RuntimeException e) {
             said("Not imported", "The file cannot be used: " + e.getMessage() + ".");
         }
+    }
+
+    private static byte[] readAtMost(InputStream in, int max) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int rem = max;
+        while (rem > 0) {
+            int n = in.read(buf, 0, Math.min(buf.length, rem));
+            if (n < 0) break;
+            out.write(buf, 0, n);
+            rem -= n;
+        }
+        return out.toByteArray();
     }
 
     private void clearFiles() {

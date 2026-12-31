@@ -30,7 +30,7 @@ public final class PickGuide extends Activity {
         }
         String why;
         try (InputStream in = getContentResolver().openInputStream(data.getData())) {
-            byte[] json = in.readNBytes(LARGEST + 1);
+            byte[] json = readAtMost(in, LARGEST + 1);
             if (json.length > LARGEST) throw new IOException("it is larger than 64 MB");
             why = new GuideFiles(this, Logic.titleId()).add(json, String.valueOf(data.getData().getLastPathSegment()));
             if (why == null) GuideFiles.followDate();
@@ -44,5 +44,18 @@ public final class PickGuide extends Activity {
         if (why.endsWith(".")) why = why.substring(0, why.length() - 1);
         new AlertDialog.Builder(this).setTitle("Guide not imported").setMessage("This file cannot be used: " + why + ".")
                 .setPositiveButton("OK", (d, w) -> finish()).setOnCancelListener(d -> finish()).show();
+    }
+
+    private static byte[] readAtMost(InputStream in, int max) throws IOException {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[8192];
+        int rem = max;
+        while (rem > 0) {
+            int n = in.read(buf, 0, Math.min(buf.length, rem));
+            if (n < 0) break;
+            out.write(buf, 0, n);
+            rem -= n;
+        }
+        return out.toByteArray();
     }
 }
