@@ -19,8 +19,9 @@ import android.os.SystemClock;
 import android.util.Log;
 
 import java.io.File;
-import java.io.FileWriter;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -182,7 +183,7 @@ public final class PrepareService extends Service {
         Shipped.delete(work);
         if (!work.mkdirs()) throw new IOException("Cannot write " + work);
         if (!j.pack.isDirectory() && !j.pack.mkdirs()) throw new IOException("Cannot write " + j.pack);
-        try (GameCard.Opened file = new GameCard(j.game, j.pack).open(this); PrintWriter out = new PrintWriter(new FileWriter(log, StandardCharsets.UTF_8), true)) {
+        try (GameCard.Opened file = new GameCard(j.game, j.pack).open(this); PrintWriter out = new PrintWriter(new OutputStreamWriter(new FileOutputStream(log), StandardCharsets.UTF_8), true)) {
             List<String> args = Commands.prepare(j.game, shipped.profile, shipped.plans, j.pack, work, AppInfo.VERSION, AppInfo.COMMIT, file.fd);
             int code = Tools.run(args, line -> {
                 out.println(line);
@@ -365,7 +366,7 @@ public final class PrepareService extends Service {
         File dir = log.getParentFile();
         if (dir != null) dir.mkdirs();
         String[] said = {"", ""};
-        try (PrintWriter out = new PrintWriter(new FileWriter(log, StandardCharsets.UTF_8, true), true)) {
+        try (PrintWriter out = new PrintWriter(new OutputStreamWriter(new FileOutputStream(log, true), StandardCharsets.UTF_8), true)) {
             out.println("--- " + new java.util.Date());
             int code = Tools.run(args, line -> {
                 out.println(line);

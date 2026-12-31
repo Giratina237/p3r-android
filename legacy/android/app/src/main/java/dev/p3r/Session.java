@@ -3,8 +3,9 @@ package dev.p3r;
 import android.content.Context;
 
 import java.io.File;
-import java.io.FileWriter;
+import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.OutputStreamWriter;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
@@ -39,7 +40,7 @@ final class Session {
     boolean send(String line) {
         File f = ctl();
         if (f == null) return false;
-        try (Writer out = new FileWriter(f, StandardCharsets.UTF_8, true)) {
+        try (Writer out = new OutputStreamWriter(new FileOutputStream(f, true), StandardCharsets.UTF_8)) {
             out.write(line + "\n");
             return true;
         } catch (IOException e) {
